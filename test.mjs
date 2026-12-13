@@ -93,4 +93,46 @@ assert.ok(!G.sameSpot({ name: 'ジム', at: [35, 139] }, { name: 'ジムキッ�
 let rec = G.remember([], gg[0]); rec = G.remember(rec, yh[0]); rec = G.remember(rec, ph[0]);
 assert.equal(rec.length, 2, '同じ場所は1つ'); assert.equal(rec[0].name, 'エニタイムフィットネス 渋谷店', '新しいものが先');
 assert.equal(Array.from({ length: 30 }, (_, i) => ({ name: '店' + i + 'ばん', at: [35 + i / 10, 139] })).reduce((l, h) => G.remember(l, h), []).length, 20, '20件まで');
+
+// 出発地と目的地が近い（ぐるっと回る）ルートで、走りはじめにいきなり「着いた」にならない
+{
+  const shape = [[35, 139], [35, 139.003], [34.997, 139.003], [34.997, 139.0001], [34.9999, 139.0001]], cum = [0];
+  for (let i = 1; i < shape.length; i++) cum.push(cum[i - 1] + G.dist(shape[i - 1], shape[i]));
+  const r = { shape, cum }, hit = G.locate(r, [34.99995, 139.00003], null);
+  assert.ok(hit.pos < 50, '最初はルートのはじめの方に重ねる: ' + hit.pos);
+}
+// 標識の登録があれば標識で決める
+assert.equal(G.decide(10, { lanes: 2, signal: true }, 2, { two: true }).kind, 'two');
+assert.equal(G.decide(10, { lanes: 3, signal: true }, 0, { small: true }).kind, 'small');
+assert.equal(G.decide(15, { lanes: 3, signal: true }, 0, { two: true }), null, '左折には関係ない');
+// ルート沿いの一時停止・標識・信号を交差点に結びつける
+{
+  const shape = [[35, 139], [35.0072, 139], [35.0072, 139.004]], cum = [0];
+  for (let i = 1; i < 3; i++) cum.push(cum[i - 1] + G.dist(shape[i - 1], shape[i]));
+  const r = { shape, cum, turns: [{ type: 1, pos: 0 }, { type: 10, pos: cum[1], facts: { lanes: 3, signal: false }, tl: 0, junction: { legs: [], signal: false } }, { type: 4, pos: cum[2] }] };
+  assert.match(G.detailQL(r), /around:20,35\.00000,139\.00000/);
+  G.applyDetails(r, [
+    { lat: 35.0036, lon: 139, tags: { highway: 'stop' } },
+    { lat: 35.00705, lon: 139.00008, tags: { traffic_sign: 'JP:327の9' } },
+    { lat: 35.0072, lon: 139, tags: { highway: 'traffic_signals' } },
+    { lat: 35.0036, lon: 139.01, tags: { highway: 'stop' } }]);   // ルートから遠い
+  assert.equal(r.stops.length, 1, '道の上の一時停止だけ'); assert.ok(Math.abs(r.stops[0].pos - 400) < 5);
+  assert.equal(r.turns[1].autoKind, 'small', '小回りの標識'); assert.ok(r.turns[1].junction.signal, '信号が見つかった');
+  assert.ok(!r.turns[1].stop, '400m手前の一時停止はこの交差点のものではない');
+  assert.equal(G.applyDetails({ ...r, turns: r.turns.map(t => ({ ...t })) }, [{ lat: 35.0070, lon: 139, tags: { highway: 'stop' } }]).turns[1].stop, true, '交差点の手前の一時停止');
+}
+assert.deepEqual(G.laneAt({ lanes: [{ a: 0, b: 100, n: 2, two: true }] }, 50), { a: 0, b: 100, n: 2, two: true });
+assert.equal(G.laneAt({ lanes: [] }, 50), null);
+assert.match(G.speech({ type: 10, kind: 'small', stop: true }, 300, '一番右の車線'), /一時停止があります。一番右の車線を走ってください/);
+// 入る車線の案内
+{
+  const jn = { legs: [{ angle: 180, in: 3, out: 2, me: true }, { angle: 90, in: 1, out: 1, exit: true }], lanes: G.turnLanes([{ directions: 10 }, { directions: 2 }, { directions: 64 }]) };
+  assert.equal(S.advice({ angle: 90, kind: 'small', junction: jn }).text, '一番右の車線');
+  assert.equal(S.advice({ angle: 90, kind: 'two', junction: jn }).text, '一番左の車線');
+  assert.equal(S.advice({ angle: 0, kind: null, junction: jn }).text, '一番左の車線');
+  const svg = S.draw({ angle: 90, kind: 'small', dist: 100, junction: jn, stop: true, signs: { small: true } });
+  assert.match(svg, /lanebar/); assert.match(svg, /止まれ/); assert.match(svg, /小回り/);
+  assert.match(S.draw({ road: { in: 2, out: 0 }, stopAt: 30, goalAt: 60, goal: 'right' }), /止まれ[\s\S]*着/);
+  assert.ok(S.approach(500) > S.approach(100) && S.approach(9999) === S.approach(500), '500mから近づいて見える');
+}
 console.log('全部OK');

@@ -25,10 +25,9 @@
   // 道路交通法34条5項: 信号のある交差点 + 進む側の車線が3つ以上 → 二段階右折（標識があれば標識が優先）。
   // kind: two=二段階 / check=標識を確認 / small=ふつうの右折 / uturn / null=右折ではない
   // tl: 交差点の手前の車線の数（右折レーンなども入れた、地図の車線ごとの矢印の数。なければ0）
-  function judge(type, edges, idx, prevIdx, tl = 0) {
-    if (UTURN.includes(type)) return { kind: 'uturn', why: 'Uターンできる場所か標識を確認。できなければ先で左折して戻る' };
-    if (!RIGHT.includes(type)) return null;
-    if (!edges || !edges.length) return { kind: 'check', why: '車線と信号の情報が取れませんでした' };
+  // 交差点の手前（60mまで）の車線数と、40m以内の信号
+  function facts(edges, idx, prevIdx) {
+    if (!edges || !edges.length) return null;
     let back = 0, lanes = 0, signal = false;
     for (let i = edges.length - 1; i >= 0; i--) {
       const e = edges[i];
@@ -38,6 +37,17 @@
       if (!e.internal_intersection) lanes = Math.max(lanes, e.lane_count || 0);
       back += (e.length || 0) * 1000;
     }
+    return { lanes, signal };
+  }
+  const judge = (type, edges, idx, prevIdx, tl = 0) => decide(type, facts(edges, idx, prevIdx), tl);
+  // signs: 地図に登録された標識（two: 原付の右折方法・二段階、small: 同・小回り）。標識があれば標識が優先
+  function decide(type, f, tl = 0, signs = {}) {
+    if (UTURN.includes(type)) return { kind: 'uturn', why: 'Uターンできる場所か標識を確認。できなければ先で左折して戻る' };
+    if (!RIGHT.includes(type)) return null;
+    if (signs.two) return { kind: 'two', why: '「原付の二段階右折」の標識が地図に登録されています' };
+    if (signs.small) return { kind: 'small', why: '「原付の小回り右折（二段階禁止）」の標識が地図に登録されています' };
+    if (!f) return { kind: 'check', why: '車線と信号の情報が取れませんでした' };
+    let { lanes, signal } = f;
     const gentle = type !== 10 && type !== 11, added = tl > lanes;
     lanes = Math.max(lanes, tl);
     if (!lanes) return { kind: 'check', why: '車線の情報がありません' };
@@ -96,24 +106,29 @@
   function buildRoute(trip, edges) {
     const leg = trip.legs[0], shape = decode(leg.shape), cum = cumulative(shape), ms = leg.maneuvers;
     const turns = ms.map((m, i) => {
-      const k = m.begin_shape_index, tl = turnLanes(m.lanes), j = judge(m.type, edges, k, i ? ms[i - 1].begin_shape_index : -1, tl.length);
+      const k = m.begin_shape_index, tl = turnLanes(m.lanes), f = facts(edges, k, i ? ms[i - 1].begin_shape_index : -1), j = decide(m.type, f, tl.length);
       let a = k; while (a > 0 && cum[k] - cum[a] < 25) a--;
       let b = k; while (b < shape.length - 1 && cum[b] - cum[k] < 25) b++;
       const names = m.street_names || [], heading = a < k ? bearing(shape[a], shape[k]) : (m.bearing_after || 0);
       return {
         type: m.type, pos: cum[k], at: shape[k], heading, out: b > k ? bearing(shape[k], shape[b]) : (m.bearing_after ?? heading),
         name: names.find(n => /[^\x00-\x7F]/.test(n)) || (names[0] && /^\d+$/.test(names[0]) ? names[0] + '号' : ''),
-        kind: j && j.kind, why: j ? j.why : '', autoKind: j && j.kind, autoWhy: j ? j.why : '', junction: i ? junction(edges, k, tl) : null
+        kind: j && j.kind, why: j ? j.why : '', autoKind: j && j.kind, autoWhy: j ? j.why : '', junction: i ? junction(edges, k, tl) : null,
+        facts: f, tl: tl.length, signs: {}, stop: false
       };
     });
     // 道ごとの制限速度（地図に登録があるところだけ）
     const limits = (edges || []).filter(e => typeof e.speed_limit === 'number' && e.speed_limit > 0)
       .map(e => ({ a: cum[e.begin_shape_index] || 0, b: cum[e.end_shape_index] || 0, v: e.speed_limit }));
-    return { shape, cum, turns, limits, km: trip.summary.length, sec: trip.summary.time, ferry: !!trip.summary.has_ferry, toll: !!trip.summary.has_toll };
+    // 道ごとの車線数（進む向き）と、対面通行か
+    const lanes = (edges || []).filter(e => !e.internal_intersection && e.lane_count)
+      .map(e => ({ a: cum[e.begin_shape_index] || 0, b: cum[e.end_shape_index] || 0, n: e.lane_count, two: e.traversability === 'both' }));
+    return { shape, cum, turns, limits, lanes, stops: [], km: trip.summary.length, sec: trip.summary.time, ferry: !!trip.summary.has_ferry, toll: !!trip.summary.has_toll };
   }
   const refix = (r, fixes) => { r.turns = r.turns.map(t => t.autoKind ? applyFix({ ...t, kind: t.autoKind, why: t.autoWhy }, fixes) : t); return r; };
   // 曲がる角度（右が+、左が-、度）。交差点の絵の矢印に使う
   const turnAngle = t => ((t.out - t.heading) % 360 + 540) % 360 - 180;
+  const laneAt = (r, pos) => (r.lanes || []).find(x => pos >= x.a && pos < x.b) || null;
   const limitAt = (r, pos) => { const l = (r.limits || []).find(x => pos >= x.a && pos < x.b); return l ? l.v : null; };
   const count = (r, k) => r.turns.filter(t => t.kind === k).length;
 
@@ -140,6 +155,7 @@
       return best;
     };
     if (last != null) { const near = scan(last - 60, last + 600); if (near.off < 50) return near; }
+    else { const start = scan(-1, 400); if (start.off < 50) return start; }   // 走りはじめは、ルートのはじめの方を先に
     return scan(-1, Infinity);
   }
   function pointAt(r, pos) {
@@ -148,6 +164,46 @@
     if (i === 0) return r.shape[0];
     const t = (pos - r.cum[i - 1]) / ((r.cum[i] - r.cum[i - 1]) || 1), a = r.shape[i - 1], b = r.shape[i];
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  }
+
+  // ---- ルート沿いの標識・一時停止・信号（OpenStreetMap の Overpass で取る） ----
+  function detailQL(r) {
+    const pts = []; let last = -1e9;
+    r.shape.forEach((p, i) => { if (r.cum[i] - last >= 20 || i === r.shape.length - 1) { pts.push(p); last = r.cum[i]; } });
+    if (pts.length < 2 || pts.length > 1500) return '';   // 30kmくらいまで
+    const ln = pts.map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(',');
+    return `[out:json][timeout:25];(node(around:20,${ln})["highway"~"^(traffic_signals|stop)$"];node(around:25,${ln})["traffic_sign"];);out;`;
+  }
+  // 日本の標識番号: 330 一時停止、327の8 原付の右折方法（二段階）、327の9 同（小回り）
+  const SIGN = { stop: /(^|[^0-9])330([^0-9の_-]|$)/, two: /327\s*(の|-|_)?\s*8([^0-9]|$)/, small: /327\s*(の|-|_)?\s*9([^0-9]|$)/ };
+  function applyDetails(r, els) {
+    const stops = [];
+    for (const t of r.turns) { t.signs = {}; t.stop = false; t.signalSeen = false; }
+    for (const e of els || []) {
+      if (e.lat == null) continue;
+      const tg = e.tags || {}, ts = String(tg.traffic_sign || ''), hit = locate(r, [e.lat, e.lon]);
+      const stop = tg.highway === 'stop' || SIGN.stop.test(ts), two = SIGN.two.test(ts), small = SIGN.small.test(ts), sig = tg.highway === 'traffic_signals';
+      if (stop && hit.off < (tg.highway === 'stop' ? 6 : 12)) stops.push({ pos: hit.pos });   // 自分の通る道の上（標識は道の横）
+      if (hit.off > 15) continue;
+      for (const t of r.turns) {   // 交差点の手前60m〜交差点の中までにあるものを、その交差点のものとする
+        const back = t.pos - hit.pos;
+        if (!t.type || back < -15 || back > 60) continue;
+        if (two) t.signs.two = true;
+        if (small) t.signs.small = true;
+        if (sig && back <= 40) t.signalSeen = true;
+      }
+    }
+    stops.sort((a, b) => a.pos - b.pos);
+    r.stops = stops.filter((x, i) => !i || x.pos - stops[i - 1].pos > 15);
+    for (const t of r.turns) {
+      t.stop = r.stops.some(x => t.pos - x.pos >= -3 && t.pos - x.pos <= 40);
+      if (t.signalSeen && t.facts) t.facts = { ...t.facts, signal: true };
+      if (t.signalSeen && t.junction) t.junction.signal = true;
+      const j = decide(t.type, t.facts, t.tl, t.signs);
+      if (j) { t.autoKind = j.kind; t.autoWhy = j.why; }
+    }
+    r.details = true;
+    return r;
   }
 
   const WORD = { 9: '右方向', 10: '右折', 11: '鋭く右折', 12: 'Uターン', 13: 'Uターン', 14: '鋭く左折', 15: '左折', 16: '左方向', 17: '直進', 18: '右方向の分かれ道', 19: '左方向の分かれ道', 20: '右の出口', 21: '左の出口', 23: '右側の道', 24: '左側の道', 25: '合流', 26: 'ロータリーに入る', 27: 'ロータリーを出る', 28: 'フェリーに乗る', 29: 'フェリーを降りる', 37: '右に合流', 38: '左に合流' };
@@ -160,7 +216,11 @@
     if (t.kind === 'small') return t.type === 10 || t.type === 11 ? 'ふつうの右折' : WORD[t.type];
     return WORD[t.type] || '';
   }
-  function speech(t, m) {
+  function speech(t, m, lane = '') {
+    const tail = (t.stop ? '一時停止があります。' : '') + (lane && t.kind !== 'two' ? lane + 'を走ってください。' : '');
+    return speech1(t, m) + tail;
+  }
+  function speech1(t, m) {
     const d = m > 60 ? `およそ${m >= 1000 ? (m / 1000).toFixed(1) + 'キロ' : Math.round(m / 50) * 50 + 'メートル'}先、` : 'まもなく、';
     if (t.kind === 'two') return d + '二段階右折です。左端を走って、交差点をまっすぐ渡ってから向きを変えてください。';
     if (t.kind === 'check') return d + '右折です。二段階右折かどうか、標識と車線を確認してください。';
@@ -284,6 +344,6 @@
     return [{ name: h.name, at: h.at, kind: h.kind || '', addr: h.addr || '' }, ...list.filter(x => !sameSpot(x, h))].slice(0, max);
   }
 
-  const api = { placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
+  const api = { decide, facts, detailQL, applyDetails, laneAt, placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

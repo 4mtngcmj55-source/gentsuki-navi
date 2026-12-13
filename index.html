@@ -17,7 +17,13 @@
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;color:var(--ink);font:16px/1.55 "BIZ UDPGothic","Hiragino Sans","Yu Gothic UI",sans-serif;-webkit-tap-highlight-color:transparent}
 body{display:grid;grid-template-columns:400px 1fr;grid-template-rows:100%;height:100dvh;background:var(--bg)}
-#map{min-width:0;min-height:0;z-index:0}
+#mapbox{position:relative;overflow:hidden;min-width:0;min-height:0;z-index:0;background:#e8ecf0}#map{position:absolute;inset:0}
+/* 案内中に進む向きを上にする: 地図を対角線の大きさにして回す */
+#mapbox.hup #map{inset:auto;left:50%;top:50%;width:var(--d);height:var(--d);transform:translate(-50%,-50%) rotate(var(--rot,0deg));transition:transform .6s linear}
+#mapbox.hup .leaflet-control-container{display:none}
+#compass{position:absolute;z-index:500;left:10px;top:10px;min-height:38px;padding:4px 12px;font-size:13px;font-weight:700;background:#fffffff2;box-shadow:0 2px 8px #0b1a3833;color:var(--ink)}
+#mapattr{position:absolute;z-index:500;right:0;bottom:0;font-size:10px;line-height:1.5;background:#ffffffd0;padding:0 6px;border-top-left-radius:6px}
+.me-nav{width:36px;height:36px;rotate:var(--h,0deg);transition:rotate .6s linear;filter:drop-shadow(0 2px 4px #0b1a3866)}
 #panel{overflow:auto;background:var(--bg);border-right:1px solid var(--line);padding-bottom:16px}
 button,input{font:inherit;color:inherit}
 button{min-height:44px;border:1px solid var(--line);background:#fff;border-radius:12px;padding:8px 14px;cursor:pointer;transition:transform .08s,box-shadow .15s,border-color .15s}
@@ -105,14 +111,16 @@ body.driving{grid-template-columns:100%;grid-template-rows:4fr 6fr}body.driving 
 #arrow:empty{background:#ffffff1a;box-shadow:none}
 #ndist{font-size:32px;font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 #nword{font-size:20px;font-weight:700;line-height:1.3}#nsub{font-size:13px;opacity:.8;line-height:1.4}
-#view{flex:1;min-height:0;position:relative;background:#cfe6fa}#scene{position:absolute;inset:0}#scene svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+#view{flex:1;min-height:0;position:relative;background:#cfe6fa}#scene{position:absolute;inset:0}#scene>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+#scene .lanebar{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);line-height:0;filter:drop-shadow(0 3px 8px #0006)}#scene .lanebar svg{display:block;max-width:calc(100vw - 16px);height:auto}
+body.driving .leaflet-control-zoom{display:none}
 #foot{background:var(--navy);padding:8px 12px calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px}
 .speedo{flex:none;width:60px;height:60px;border-radius:50%;border:3px solid #ffffff38;display:grid;place-content:center;text-align:center;line-height:1;background:#ffffff0d}
 .speedo small{font-size:10px;opacity:.7;display:block;margin-top:2px}
 #speed{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.speedo.over{border-color:#ff5a4d;background:#d9302540}.speedo.over #speed{color:#ff7b70}
 .speedo{position:relative}#limit{position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);background:#fff;color:var(--red);border:2px solid var(--red);border-radius:99px;padding:0 5px;font-size:10px;font-weight:700;opacity:1;white-space:nowrap;margin:0}
 .wx{font-size:13px;font-weight:700;padding:5px 12px;border-radius:99px;background:#0b1a38b8;color:#fff;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);width:max-content;max-width:calc(100% - 20px)}
-#wx{position:absolute;z-index:2;right:10px;bottom:10px;font-size:12px}#wxtop{margin-top:10px;background:#ffffff24}
+#wx{position:absolute;z-index:2;right:10px;top:10px;font-size:12px}#wxtop{margin-top:10px;background:#ffffff24}
 #left{flex:1;min-width:0;line-height:1.25}#left b{display:block;font-size:20px;font-variant-numeric:tabular-nums}#left span{font-size:13px;opacity:.75;white-space:nowrap}
 #foot button{background:#ffffff14;border-color:#ffffff2e;color:#fff;white-space:nowrap}
 #foot #stop{background:#d93025;border-color:transparent;font-weight:700}
@@ -124,14 +132,14 @@ dialog .in{padding:16px 22px 22px}dialog p{margin:0 0 10px}
 dialog .row{margin-top:16px}dialog .row button{flex:1}
 .warn{background:var(--amberbg);border-radius:12px;padding:10px 12px;font-weight:700;color:#5c3d00}
 /* 地図の印 */
-.pin{border-radius:50%;display:grid;place-items:center;font-weight:700;border:2.5px solid #fff;box-shadow:0 2px 6px #0007;background:#5a6679;color:#fff;font-size:13px}
+.pin{rotate:var(--hd,0deg);transition:rotate .6s linear;border-radius:50%;display:grid;place-items:center;font-weight:700;border:2.5px solid #fff;box-shadow:0 2px 6px #0007;background:#5a6679;color:#fff;font-size:13px}
 .pin.small{background:var(--orange)}.pin.two{background:var(--blue)}.pin.check,.pin.uturn{background:var(--amber);color:#1c1600}.pin.ban{background:var(--red)}.pin.me{background:var(--green)}.pin.goal{background:var(--navy)}.pin.found{background:#7b3fe4;font-size:12px}
-.tag{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px #0007;background:var(--orange);color:#fff}
+.tag{position:absolute;transform:translate(-50%,-50%) rotate(var(--hd,0deg));transition:transform .6s linear;white-space:nowrap;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px #0007;background:var(--orange);color:#fff}
 .tag.two{background:var(--blue)}.tag.check,.tag.uturn{background:var(--amber);color:#1c1600}
 #update{position:fixed;z-index:1000;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--navy);color:#fff;border:0;border-radius:99px;box-shadow:0 6px 20px #0006;font-weight:700;padding:8px 18px}
 .menu{display:grid;gap:6px;min-width:180px}
 .leaflet-popup-content-wrapper{border-radius:16px}
-@media(max-width:760px){body{grid-template-columns:100%;grid-template-rows:40dvh 1fr}#map{order:-1}#panel{border:0}.top{padding:14px 16px 42px}}
+@media(max-width:760px){body{grid-template-columns:100%;grid-template-rows:40dvh 1fr}#mapbox{order:-1}#panel{border:0}.top{padding:14px 16px 42px}}
 @media(orientation:landscape){body.driving{grid-template-columns:1fr 1fr;grid-template-rows:100%}}
 </style></head><body>
 <main id="panel">
@@ -164,14 +172,14 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 </details>
 <details><summary>判定のしかたと注意</summary>
 <ul><li>「信号あり」で「進む側が3車線以上」なら二段階右折と判定します（道路交通法34条5項）。</li>
-<li>二段階右折の標識・禁止の標識は、地図データから読み取っていません。現地の標識が必ず優先です。</li>
+<li>「原付の二段階右折」「小回り（二段階禁止）」の標識と一時停止が地図データに登録されていれば、それを使います（登録は少なめです）。現地の標識が必ず優先です。</li><li>信号の色や矢印信号は地図データにないため、案内の絵では信号の位置だけを示します。</li>
 <li>2車線の信号は、交差点の手前で右折レーンが増えることがあるので「標識を確認」にします。</li>
 <li>車線や信号の登録が古い・足りない場所があります。違っていたら一覧のボタンで直せます。次から反映します。</li>
 <li>自動車専用の道と、原付通行禁止が登録された道は避けます。登録されていない禁止や、時間帯だけの禁止は避けられないことがあります。</li>
 <li>対象は原付一種（50cc以下と新基準原付）です。原付二種は二段階右折をしません。</li>
-<li>送り先: 経路は FOSSGIS（ドイツ）、場所さがしと地図は国土地理院、お店や施設さがしは OpenStreetMap の Overpass（ドイツ）、言葉さがしと入力中の候補は Photon（komoot、ドイツ）、見つからないときの検索は OpenStreetMap、キーを入れたときだけ Yahoo! と Google、天気は Open-Meteo（スイス。位置は約1km単位に丸める）。通らない道・直した判定・最近選んだ場所・APIキーは、この端末の中だけに保存します。</li></ul></details>
+<li>送り先: 経路は FOSSGIS（ドイツ）、場所さがしと地図は国土地理院、お店や施設さがしとルート沿いの標識・一時停止は OpenStreetMap の Overpass（ドイツ）、言葉さがしと入力中の候補は Photon（komoot、ドイツ）、見つからないときの検索は OpenStreetMap、キーを入れたときだけ Yahoo! と Google、天気は Open-Meteo（スイス。位置は約1km単位に丸める）。通らない道・直した判定・最近選んだ場所・APIキーは、この端末の中だけに保存します。</li></ul></details>
 </main>
-<div id="map"></div>
+<div id="mapbox"><div id="map"></div><button id="compass" hidden></button><div id="mapattr" hidden>地図 <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a>｜© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></div></div>
 <section id="drive" hidden>
 <div id="next"><div id="arrow"></div><div><div id="ndist"></div><div id="nword"></div><div id="nsub"></div></div></div>
 <div id="view"><div id="scene" aria-hidden="true"></div><div id="wx" class="wx" hidden></div></div>
@@ -182,5 +190,5 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 <div class="in"><p>経路・場所・天気を調べるため、出発地・目的地・現在地・検索した言葉（打っている途中も）と見ている地図の範囲を、外部の地図と天気のサービスに送ります。</p>
 <p class="warn">走行中は操作せず、標識と信号を優先してください。</p>
 <div class="row"><button class="main" id="agree">使う</button><button id="deny">使わない</button></div></div></dialog>
-<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=9"></script><script src="scene.js?v=9"></script><script src="app.js?v=9"></script>
+<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=10"></script><script src="scene.js?v=10"></script><script src="app.js?v=10"></script>
 </body></html>
