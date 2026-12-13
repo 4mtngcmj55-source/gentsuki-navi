@@ -24,7 +24,8 @@
 
   // 道路交通法34条5項: 信号のある交差点 + 進む側の車線が3つ以上 → 二段階右折（標識があれば標識が優先）。
   // kind: two=二段階 / check=標識を確認 / small=ふつうの右折 / uturn / null=右折ではない
-  function judge(type, edges, idx, prevIdx) {
+  // tl: 交差点の手前の車線の数（右折レーンなども入れた、地図の車線ごとの矢印の数。なければ0）
+  function judge(type, edges, idx, prevIdx, tl = 0) {
     if (UTURN.includes(type)) return { kind: 'uturn', why: 'Uターンできる場所か標識を確認。できなければ先で左折して戻る' };
     if (!RIGHT.includes(type)) return null;
     if (!edges || !edges.length) return { kind: 'check', why: '車線と信号の情報が取れませんでした' };
@@ -37,11 +38,14 @@
       if (!e.internal_intersection) lanes = Math.max(lanes, e.lane_count || 0);
       back += (e.length || 0) * 1000;
     }
-    const gentle = type !== 10 && type !== 11;
+    const gentle = type !== 10 && type !== 11, added = tl > lanes;
+    lanes = Math.max(lanes, tl);
     if (!lanes) return { kind: 'check', why: '車線の情報がありません' };
+    if (added && signal && lanes >= 3 && !gentle) return { kind: 'two', why: `信号あり・右折レーンなどを入れて${lanes}車線` };
     if (signal && lanes >= 3) return gentle
       ? { kind: 'check', why: `信号あり・${lanes}車線。ゆるい右方向なので、右折にあたるか確認` }
       : { kind: 'two', why: `信号あり・進む側が${lanes}車線` };
+    if (signal && lanes === 2 && tl === 2) return { kind: 'small', why: '信号あり・交差点の手前も2車線' };
     if (signal && lanes === 2) return { kind: 'check', why: '信号あり・2車線。右折レーンが増えて3車線なら二段階右折' };
     if (!signal && lanes >= 3) return { kind: 'check', why: `${lanes}車線。地図に信号の登録がないので、信号があれば二段階右折` };
     return { kind: 'small', why: signal ? '信号あり・進む側は1車線' : '地図では信号なし・2車線以下' };
@@ -57,7 +61,10 @@
   // 自分が通る道の車線数は地図データのとおり。ほかの道は車線数がもらえないので、道の種類から見当をつける。
   const GUESS = { motorway: 3, trunk: 2, primary: 2, secondary: 1, tertiary: 1 };
   const diff = (a, b) => ((a - b) % 360 + 540) % 360 - 180;
-  function junction(edges, idx) {
+  // 交差点の手前の車線ごとの矢印（左から順）。dirs: 行ける向きのビット、go: この案内で使う車線か（2: 一番よい、1: 使える）
+  const LANE_BITS = { through: 2, sharp_left: 4, left: 8, slight_left: 16, slight_right: 32, right: 64, sharp_right: 128, reverse: 256 };
+  const turnLanes = ls => Array.isArray(ls) && ls.length > 1 ? ls.map(l => ({ dirs: l.directions || 0, go: 'active' in l ? 2 : 'valid' in l ? 1 : 0 })) : [];
+  function junction(edges, idx, tl = []) {
     const i = edges ? edges.findIndex(e => e.end_shape_index === idx) : -1;
     if (i < 0) return null;
     let a = i; while (a > 0 && edges[a].internal_intersection) a--;   // 交差点の中の短い道（中央分離帯の切れ目など）はまとめる
@@ -75,30 +82,39 @@
       const out = x.driveability !== 'backward' ? g : 0, inn = x.driveability !== 'forward' ? g : 0;
       const leg = legs.find(l => Math.abs(diff(l.angle, angle)) < 25);
       if (!leg) legs.push({ angle, out, in: inn });
-      else if (leg.known) { if (out && !leg.out) leg.out = leg.known; if (inn && !leg.in) leg.in = leg.known; }   // 分離帯の反対側の車線
+      else if (leg.known) {   // 中央分離帯の反対側の車線
+        if (out && !leg.out) { leg.out = leg.known; leg.median = true; }
+        if (inn && !leg.in) { leg.in = leg.known; leg.median = true; }
+      }
       else { leg.out = Math.max(leg.out, out); leg.in = Math.max(leg.in, inn); }
     }
-    return { legs, signal: nodes.some(n => n.traffic_signal) || edges.slice(a, b + 1).some(e => e.traffic_signal) };
+    const me = legs[0];
+    if (tl.length > me.in) me.in = tl.length;   // 交差点の手前で車線が増えている
+    return { legs, lanes: tl.length === me.in ? tl : [], signal: nodes.some(n => n.traffic_signal) || edges.slice(a, b + 1).some(e => e.traffic_signal) };
   }
 
   function buildRoute(trip, edges) {
     const leg = trip.legs[0], shape = decode(leg.shape), cum = cumulative(shape), ms = leg.maneuvers;
     const turns = ms.map((m, i) => {
-      const k = m.begin_shape_index, j = judge(m.type, edges, k, i ? ms[i - 1].begin_shape_index : -1);
+      const k = m.begin_shape_index, tl = turnLanes(m.lanes), j = judge(m.type, edges, k, i ? ms[i - 1].begin_shape_index : -1, tl.length);
       let a = k; while (a > 0 && cum[k] - cum[a] < 25) a--;
       let b = k; while (b < shape.length - 1 && cum[b] - cum[k] < 25) b++;
       const names = m.street_names || [], heading = a < k ? bearing(shape[a], shape[k]) : (m.bearing_after || 0);
       return {
         type: m.type, pos: cum[k], at: shape[k], heading, out: b > k ? bearing(shape[k], shape[b]) : (m.bearing_after ?? heading),
         name: names.find(n => /[^\x00-\x7F]/.test(n)) || (names[0] && /^\d+$/.test(names[0]) ? names[0] + '号' : ''),
-        kind: j && j.kind, why: j ? j.why : '', autoKind: j && j.kind, autoWhy: j ? j.why : '', junction: i ? junction(edges, k) : null
+        kind: j && j.kind, why: j ? j.why : '', autoKind: j && j.kind, autoWhy: j ? j.why : '', junction: i ? junction(edges, k, tl) : null
       };
     });
-    return { shape, cum, turns, km: trip.summary.length, sec: trip.summary.time, ferry: !!trip.summary.has_ferry, toll: !!trip.summary.has_toll };
+    // 道ごとの制限速度（地図に登録があるところだけ）
+    const limits = (edges || []).filter(e => typeof e.speed_limit === 'number' && e.speed_limit > 0)
+      .map(e => ({ a: cum[e.begin_shape_index] || 0, b: cum[e.end_shape_index] || 0, v: e.speed_limit }));
+    return { shape, cum, turns, limits, km: trip.summary.length, sec: trip.summary.time, ferry: !!trip.summary.has_ferry, toll: !!trip.summary.has_toll };
   }
   const refix = (r, fixes) => { r.turns = r.turns.map(t => t.autoKind ? applyFix({ ...t, kind: t.autoKind, why: t.autoWhy }, fixes) : t); return r; };
   // 曲がる角度（右が+、左が-、度）。交差点の絵の矢印に使う
   const turnAngle = t => ((t.out - t.heading) % 360 + 540) % 360 - 180;
+  const limitAt = (r, pos) => { const l = (r.limits || []).find(x => pos >= x.a && pos < x.b); return l ? l.v : null; };
   const count = (r, k) => r.turns.filter(t => t.kind === k).length;
 
   // Uターンのない道を先に。次に二段階右折が少ない順。ただし一番早い道の1.3倍より遅い道は後ろへ。
@@ -151,6 +167,6 @@
     if (t.kind === 'uturn') return d + 'ユーターンの案内です。できる場所か標識を確認してください。';
     return d + label(t).replace('ふつうの', '') + 'です。';
   }
-  const api = { decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
+  const api = { decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

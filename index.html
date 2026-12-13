@@ -95,11 +95,14 @@ body.driving{grid-template-columns:100%;grid-template-rows:4fr 6fr}body.driving 
 #arrow:empty{background:#ffffff1a;box-shadow:none}
 #ndist{font-size:32px;font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 #nword{font-size:20px;font-weight:700;line-height:1.3}#nsub{font-size:13px;opacity:.8;line-height:1.4}
-#view{flex:1;min-height:0;position:relative;background:#cfe6fa}#view svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+#view{flex:1;min-height:0;position:relative;background:#cfe6fa}#scene{position:absolute;inset:0}#scene svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 #foot{background:var(--navy);padding:8px 12px calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px}
 .speedo{flex:none;width:60px;height:60px;border-radius:50%;border:3px solid #ffffff38;display:grid;place-content:center;text-align:center;line-height:1;background:#ffffff0d}
 .speedo small{font-size:10px;opacity:.7;display:block;margin-top:2px}
-#speed{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}#speed.over{color:#ff6b5e}
+#speed{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.speedo.over{border-color:#ff5a4d;background:#d9302540}.speedo.over #speed{color:#ff7b70}
+.speedo{position:relative}#limit{position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);background:#fff;color:var(--red);border:2px solid var(--red);border-radius:99px;padding:0 5px;font-size:10px;font-weight:700;opacity:1;white-space:nowrap;margin:0}
+.wx{font-size:13px;font-weight:700;padding:5px 12px;border-radius:99px;background:#0b1a38b8;color:#fff;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);width:max-content;max-width:calc(100% - 20px)}
+#wx{position:absolute;z-index:2;right:10px;bottom:10px;font-size:12px}#wxtop{margin-top:10px;background:#ffffff24}
 #left{flex:1;min-width:0;line-height:1.25}#left b{display:block;font-size:20px;font-variant-numeric:tabular-nums}#left span{font-size:13px;opacity:.75;white-space:nowrap}
 #foot button{background:#ffffff14;border-color:#ffffff2e;color:#fff;white-space:nowrap}
 #foot #stop{background:#d93025;border-color:transparent;font-weight:700}
@@ -123,7 +126,7 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 </style></head><body>
 <main id="panel">
 <header class="top"><h1><img class="logo" src="icons/icon-192.png" alt="">原付ナビ</h1>
-<p>原付一種のための、二段階右折がわかるナビ</p></header>
+<p>原付一種のための、二段階右折がわかるナビ</p><div id="wxtop" class="wx" hidden></div></header>
 <section class="card trip">
 <div class="place">
 <span class="dot s"></span><label for="from">出発</label>
@@ -152,18 +155,18 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 <li>車線や信号の登録が古い・足りない場所があります。違っていたら一覧のボタンで直せます。次から反映します。</li>
 <li>自動車専用の道と、原付通行禁止が登録された道は避けます。登録されていない禁止や、時間帯だけの禁止は避けられないことがあります。</li>
 <li>対象は原付一種（50cc以下と新基準原付）です。原付二種は二段階右折をしません。</li>
-<li>送り先: 経路は FOSSGIS（ドイツ）、場所さがしと地図は国土地理院、見つからないときの検索は OpenStreetMap。通らない道と直した判定は、この端末の中だけに保存します。</li></ul></details>
+<li>送り先: 経路は FOSSGIS（ドイツ）、場所さがしと地図は国土地理院、見つからないときの検索は OpenStreetMap、天気は Open-Meteo（スイス。位置は約1km単位に丸める）。通らない道と直した判定は、この端末の中だけに保存します。</li></ul></details>
 </main>
 <div id="map"></div>
 <section id="drive" hidden>
 <div id="next"><div id="arrow"></div><div><div id="ndist"></div><div id="nword"></div><div id="nsub"></div></div></div>
-<div id="view" aria-hidden="true"></div>
-<div id="foot"><div class="speedo"><span id="speed">--</span><small>km/h</small></div><div id="left"></div><button id="mute">音を消す</button><button id="stop">終わる</button></div>
+<div id="view"><div id="scene" aria-hidden="true"></div><div id="wx" class="wx" hidden></div></div>
+<div id="foot"><div class="speedo"><span id="speed">--</span><small>km/h</small><small id="limit">制限30</small></div><div id="left"></div><button id="mute">音を消す</button><button id="stop">終わる</button></div>
 </section>
 <button id="update" hidden>新しい版があります。押すと更新</button>
 <dialog id="consent"><div class="top"><h1><img class="logo" src="icons/icon-192.png" alt="">はじめに</h1></div>
-<div class="in"><p>経路と場所を調べるため、出発地・目的地・現在地・検索した言葉を外部の地図サービスに送ります。</p>
+<div class="in"><p>経路・場所・天気を調べるため、出発地・目的地・現在地・検索した言葉を外部の地図と天気のサービスに送ります。</p>
 <p class="warn">走行中は操作せず、標識と信号を優先してください。</p>
 <div class="row"><button class="main" id="agree">使う</button><button id="deny">使わない</button></div></div></dialog>
-<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=6"></script><script src="scene.js?v=6"></script><script src="app.js?v=6"></script>
+<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=7"></script><script src="scene.js?v=7"></script><script src="app.js?v=7"></script>
 </body></html>

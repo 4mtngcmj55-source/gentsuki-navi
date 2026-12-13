@@ -41,9 +41,9 @@
   // ---- 道 ----
   // 道（leg）は交差点の中心から外へ向かう向き d を持つ。左側通行なので、d の左が「交差点から出ていく車線」、右が「入ってくる車線」。
   function makeLeg(g) {
-    const d = dv(g.angle), out = g.out || 0, inn = g.in || 0;
-    const L = out && inn ? out * LW : (out + inn) * LW / 2, R = out && inn ? inn * LW : L;   // 一方通行は真ん中にそろえる
-    return { ...g, d, l: left(d), out, in: inn, L, R, w: Math.max(L, R) };
+    const d = dv(g.angle), out = g.out || 0, inn = g.in || 0, M = g.median && out && inn ? .9 : 0;   // M: 中央分離帯の幅の半分
+    const L = out && inn ? out * LW + M : (out + inn) * LW / 2, R = out && inn ? inn * LW + M : L;   // 一方通行は真ん中にそろえる
+    return { ...g, d, l: left(d), out, in: inn, L, R, M, w: Math.max(L, R) };
   }
   const at = (leg, Zc, t, off) => add(add([0, Zc], leg.d, t), leg.l, off);
   const outLane = (leg, j) => leg.L - LW / 2 - j * LW;      // 出ていく車線 j（0 が一番左）の横の位置
@@ -61,11 +61,14 @@
 
   // ---- 矢印 ----
   const grow = p => Math.min(2.2, Math.max(1, p[1] / 12));   // 遠くでも細くなりすぎないよう、奥ほど太くする
-  function arrow(pts, kind, w = 1.5) {
-    const end = pts[pts.length - 1], d = unit(pts[pts.length - 2], end), k = grow(end), base = add(end, d, -3.2 * k), body = [...pts.slice(0, -1), base];
+  // mark: 道路にかいてある白い矢印（車線ごとの行き先）として細く描く
+  function arrow(pts, kind, w = 1.5, mark = false) {
+    const end = pts[pts.length - 1], d = unit(pts[pts.length - 2], end), k = mark ? 1 : grow(end), gw = p => mark ? w : w * grow(p);
+    const base = add(end, d, mark ? -1.3 : -3.2 * k), body = [...pts.slice(0, -1), base], hw = mark ? .6 : 1.8 * k;
     const n = body.map((p, i) => left(unit(body[Math.max(0, i - 1)], body[Math.min(body.length - 1, i + 1)])));
-    const l = body.map((p, i) => add(p, n[i], w * grow(p) / 2)), r = body.map((p, i) => add(p, n[i], -w * grow(p) / 2)), ne = left(d);
-    const path = pathD([...l, add(base, ne, 1.8 * k), end, add(base, ne, -1.8 * k), ...r.reverse()]);
+    const l = body.map((p, i) => add(p, n[i], gw(p) / 2)), r = body.map((p, i) => add(p, n[i], -gw(p) / 2)), ne = left(d);
+    const path = pathD([...l, add(base, ne, hw), end, add(base, ne, -hw), ...r.reverse()]);
+    if (mark) return path && `<path d="${path}" fill="#fff" opacity=".85"/>`;
     return path && `<path d="${path}" transform="translate(0 4)" fill="#0b1830" opacity=".28"/>`
       + `<path d="${path}" fill="url(#a-${kind})" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>`;
   }
@@ -136,8 +139,8 @@
     return s;
   }
   // 信号機（交差点の手前左の角から、自分の車線の上に腕を出す）
-  function signal(me, Zc, e) {
-    const z = Zc - e - .5, x = -(me.R + 1.2), y = 6.2, ax = inLane(me, 0) + LW * Math.min(1.5, me.in - .5), P = p => proj(p).map(v => v.toFixed(1));
+  function signal(me, Zc, e) {   // e: 交差点の中心から向こう側の端まで
+    const z = Zc + e + 1, x = -(me.R + 1.2), y = 6.2, ax = inLane(me, 0) + LW * Math.min(1.5, me.in - .5), P = p => proj(p).map(v => v.toFixed(1));
     const [bx, by] = P([x, z, 0]), [, ty] = P([x, z, y]), [hx] = P([ax, z, y]), u = F / z;
     let s = `<path d="M${bx} ${by}V${ty}H${hx}" stroke="#55606f" stroke-width="${(u * .22).toFixed(1)}" fill="none" stroke-linecap="round"/>`;
     const [lx, ly] = P([ax - 1.35, z, y + .45]);
@@ -147,6 +150,18 @@
       s += `<circle cx="${cx}" cy="${cy}" r="${(u * .3).toFixed(1)}" fill="${c}"${i === 2 ? ' style="filter:drop-shadow(0 0 3px #19d27a)"' : ''}/>`;
     });
     return s;
+  }
+
+  // 青い案内標識（曲がる先の道の名前）。自分の車線の上、交差点の手前にかかる
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  function sign(me, z, name, a) {
+    const x0 = -me.R + .2, x1 = x0 + Math.max(6.5, Math.min(9, me.R)), y0 = 5.4, y1 = 7.6, P = p => proj(p).map(v => v.toFixed(1)), u = F / z;
+    const [px, py] = P([x0 - .4, z, 0]), [, pt] = P([x0 - .4, z, y1]), [hx] = P([x0, z, y1 - .3]);
+    const text = (a > 25 ? '→ ' : a < -25 ? '← ' : '↑ ') + esc([...name].slice(0, 9).join(''));
+    const [tx, ty] = P([x0 + .5, z, (y0 + y1) / 2]), fs = Math.min(u * .95, u * (x1 - x0 - 1) / Math.max(4, [...text].length * .9));   // 板に収まる文字の大きさ
+    return `<path d="M${px} ${py}V${pt}H${hx}" stroke="#7a838f" stroke-width="${(u * .25).toFixed(1)}" fill="none"/>`
+      + shape([[x0, z, y0], [x1, z, y0], [x1, z, y1], [x0, z, y1]], `fill="#1d4fae" stroke="#fff" stroke-width="${Math.max(1, u * .08).toFixed(1)}"`)
+      + `<text x="${tx}" y="${ty}" dy="${(fs * .36).toFixed(1)}" font-size="${fs.toFixed(1)}" font-weight="700" fill="#fff">${text}</text>`;
   }
 
   // 地図データがないときの交差点（来た道・まっすぐ・曲がる先。直角に近ければ十字路）
@@ -170,7 +185,7 @@
     if (exit) a = Math.max(-115, Math.min(115, exit.angle));
     const ahead = o ? legs.find(g => g !== me && Math.abs(g.angle) < 25) : me;
     const e = legs.map(g => clearance(g, legs)), eMe = e[legs.indexOf(me)], walks = !!o && (jn.signal || legs.length > 2);
-    const zs = 8 + Math.min(Math.max((o && o.dist) || 0, 0), 300) / 300 * 8;   // 停止線までの見かけの距離
+    const zs = 12 + Math.min(Math.max((o && o.dist) || 0, 0), 300) / 300 * 8;   // 停止線までの見かけの距離
     const Zc = o ? zs + eMe + (walks ? 4.6 : 1) : -FAR;   // 道だけのときは、来た道を前後に長くのばして描く
     const xL = inLane(me, 0), xR = inLane(me, me.in - 1);   // 自分の道の一番左と一番右の車線
     const xo = me.out ? outLane(me, 0) : xR + LW;   // 反対車線の一番左（自分から見て右端）
@@ -205,7 +220,8 @@
       const isMe = o && g === me, t0 = o ? e[i] + (walks ? 4.6 : .5) : FAR, t1 = isMe ? Math.max(t0 + 1, Zc - 1) : o ? 150 : FAR + 150, P = (t, off) => at(g, Zc, t, off);
       if (walks) for (let off = -g.R + .5; off < g.L - .3; off += 1.1) s += line(P(e[i] + .8, off), P(e[i] + 3.8, off), .55, white);   // 横断歩道
       for (const off of [g.L - .25, -g.R + .25]) s += line(P(t0, off), P(t1, off), .15, white);   // 外側の線
-      if (g.out && g.in) s += line(P(t0, 0), P(t1, 0), .18, g.out + g.in >= 4 ? yellow : white, g.out + g.in < 4 && !isMe);   // 中央線
+      if (g.M) s += shape([P(t0, g.M), P(t1, g.M), P(t1, -g.M), P(t0, -g.M)], 'fill="#b9bec6"') + shape([P(t0 + .4, g.M - .25), P(t1, g.M - .25), P(t1, .25 - g.M), P(t0 + .4, .25 - g.M)], 'fill="#79a65a"');   // 中央分離帯
+      else if (g.out && g.in) s += line(P(t0, 0), P(t1, 0), .18, g.out + g.in >= 4 ? yellow : white, g.out + g.in < 4 && !isMe);   // 中央線
       for (let j = 1; j < g.out; j++) s += line(P(t0, g.L - j * LW), P(t1, g.L - j * LW), .14, white, true);   // 車線の境
       for (let j = 1; j < g.in; j++) {
         const off = -(g.R - j * LW);   // 自分の道は交差点の手前30mだけ実線（車線変更禁止）
@@ -213,8 +229,26 @@
       }
       if (isMe && walks) s += line(P(e[i] + 4.6, -g.R), P(e[i] + 4.6, g.out ? 0 : g.L), .4, white);   // 停止線
     });
+    // 使う車線: 二段階右折とまっすぐは一番左。右折は右へ行ける一番右、左折は左へ行ける一番左（地図に車線ごとの矢印があればそれに従う）
+    const lanes = jn.lanes && jn.lanes.length === me.in ? jn.lanes : [], BIT = { left: 28, right: 224, through: 2 };
+    const turnSide = exit && Math.abs(a) >= 25 ? (a > 0 ? 'right' : 'left') : 'through';
+    let use = 0;
+    if (o && uturn) use = me.in - 1;
+    else if (o && kind !== 'two') {
+      const ok = lanes.map((l, j) => l.dirs & BIT[turnSide] ? j : -1).filter(j => j >= 0);
+      use = ok.length ? (turnSide === 'right' ? ok[ok.length - 1] : ok[0]) : turnSide === 'right' ? me.in - 1 : 0;
+    }
+    const xUse = inLane(me, use), tStop = eMe + (walks ? 4.6 : 1);
+    if (o && !uturn && me.in > 1) s += shape([at(me, Zc, tStop, -(me.R - use * LW)), at(me, Zc, tStop + 40, -(me.R - use * LW)), at(me, Zc, tStop + 40, -(me.R - (use + 1) * LW)), at(me, Zc, tStop, -(me.R - (use + 1) * LW))], 'fill="#ffe08a" opacity=".3"');
+    lanes.forEach((l, j) => {   // 道路の白い矢印
+      const x = inLane(me, j), zb = Zc - tStop - 7, zt = zb + 4.5;
+      if (l.dirs & BIT.through) s += arrow([[x, zb], [x, zt]], '', .35, true);
+      if (l.dirs & BIT.right) s += arrow([[x, zb], [x, zb + 2], [x + 1.3, zb + 3.4]], '', .35, true);
+      if (l.dirs & BIT.left) s += arrow([[x, zb], [x, zb + 2], [x - 1.3, zb + 3.4]], '', .35, true);
+    });
     s += buildings(Zc, legs, me, ahead);
-    if (o && jn.signal) s += signal(me, Zc, eMe);
+    if (o && jn.signal) s += signal(me, Zc, ahead ? e[legs.indexOf(ahead)] : Math.max(4, ...legs.filter(g => g !== me).map(g => g.w * Math.abs(g.d[0]))));
+    if (o && o.name) s += sign(me, Zc - tStop + .5, o.name, exit ? a : 0);
 
     if (o) {
       const paint = PAINT[kind] ? kind : 'turn', color = PAINT[paint][1], z0 = 4;   // 矢印は画面の下からはじめる
@@ -234,11 +268,12 @@
         }
       } else if (exit && Math.abs(a) >= 25) {
         // 右折は右の車線に移ってから、左折は左の車線のまま。曲がった先は一番左の車線へ
-        s += arrow(turnPath(exit, Zc, a > 0 ? xR : xL, outLane(exit, 0), [xL, z0]), paint);
+        s += arrow(turnPath(exit, Zc, xUse, outLane(exit, 0), [xL, z0]), paint);
       } else {
         const g = exit || ahead, eg = g ? e[legs.indexOf(g)] : 0, off = g ? outLane(g, 0) : 0;
         const mid = g ? at(g, Zc, eg + 3, off) : [xL, Zc + 3], end = g ? at(g, Zc, eg + 14, off) : [xL, Zc + 14];
-        s += arrow([[xL, z0], [xL, Zc - eMe - 1], mid, end], paint);
+        const lead = xUse !== xL ? laneChange(xL, xUse, z0, Zc - tStop - 4) : [[xL, z0]];
+        s += arrow([...lead, [xUse, Zc - eMe - 1], mid, end], paint);
       }
     }
     return s + `<rect y="${H - 40}" width="${W}" height="40" fill="url(#shade)"/></svg>`;

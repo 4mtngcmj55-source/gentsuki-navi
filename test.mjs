@@ -50,4 +50,14 @@ const div = G.junction([ed({ lane_count: 2, traversability: 'forward', end_headi
 assert.equal(div.legs.find(l => l.me).out, 2, '中央分離帯の反対側も同じ車線数');
 assert.equal(G.junction(null, 5), null);
 assert(S.draw({ angle: 90, kind: 'two', dist: 50, junction: jn }).includes('url(#a-two)'));
+// 車線ごとの矢印（右折レーン）を使った判定
+assert.equal(G.judge(10, [e(1, 2, false), e(2, 2, true)], 2, 0, 3).kind, 'two', '右折レーンで3車線になれば二段階');
+assert.equal(G.judge(10, [e(1, 2, false), e(2, 2, true)], 2, 0, 2).kind, 'small', '手前も2車線ならふつうの右折');
+assert.equal(G.judge(10, [e(1, 2, false), e(2, 2, true)], 2, 0, 0).kind, 'check', '車線の矢印がなければ確認');
+const tl = G.turnLanes([{ directions: 10 }, { directions: 64, active: 64 }]);
+assert.deepEqual(tl, [{ dirs: 10, go: 0 }, { dirs: 64, go: 2 }]);
+assert.deepEqual(G.turnLanes([{ directions: 2 }]), [], '1車線だけなら使わない');
+assert.equal(G.limitAt({ limits: [{ a: 0, b: 100, v: 20 }] }, 50), 20);
+assert.equal(G.limitAt({ limits: [{ a: 0, b: 100, v: 20 }] }, 150), null);
+assert(S.draw({ angle: 90, kind: 'small', dist: 50, name: '<学園>&通り', junction: G.junction([ed({ lane_count: 2, traversability: 'both', end_heading: 0 }), { begin_heading: 90, lane_count: 1, traversability: 'both' }], 5, tl) }).includes('&lt;学園&gt;&amp;通り'), '道の名前は文字として安全に入れる');
 console.log('全部OK');

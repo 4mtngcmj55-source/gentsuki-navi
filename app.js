@@ -75,7 +75,7 @@ async function find(which) {
   } catch { msg('場所を探すサービスにつながりませんでした。地図を押して決められます。', true); }
 }
 function setPlace(which, at, name) {
-  if (which === 'from') from = at; else to = at;
+  if (which === 'from') { from = at; updateWeather(at); } else to = at;
   $(which).value = name; $('results').replaceChildren(); msg(''); clearRoutes(); drawPins();
 }
 function useGps() {
@@ -93,7 +93,7 @@ async function fetchRoutes(a, b, alternates) {
   const r = await call(server() + '/route', {
     // 目的地は30m以内の道ならどれに着いてもよい（中央分離帯の向こう側に着けようとしてUターンさせないため）
     locations: [{ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1], radius: 30 }], costing: 'motor_scooter',
-    costing_options: { motor_scooter: { top_speed: 30 } }, units: 'kilometers', language: 'ja-JP', alternates,
+    costing_options: { motor_scooter: { top_speed: 30 } }, units: 'kilometers', language: 'ja-JP', alternates, turn_lanes: true,
     exclude_locations: bans.map(x => ({ lat: x.at[0], lon: x.at[1] }))
   });
   const out = [];
@@ -207,7 +207,7 @@ function say(t) {
   const u = new SpeechSynthesisUtterance(t), v = speechSynthesis.getVoices().filter(v => v.lang.startsWith('ja'));
   u.lang = 'ja-JP'; u.voice = v.find(x => x.localService) || v[0] || null; speechSynthesis.speak(u);
 }
-const scene = o => { $('view').innerHTML = Scene.draw(o); };
+const scene = o => { $('scene').innerHTML = Scene.draw(o); };
 function banner(kind, arrow, dist, word, sub) {
   $('next').className = kind; $('arrow').textContent = arrow; $('ndist').textContent = dist; $('nword').textContent = word; $('nsub').textContent = sub;
 }
@@ -242,8 +242,10 @@ function fix(p, speed, acc) {
   const r = n.route, hit = G.locate(r, p, n.pos), onRoute = hit.off < 50, show = onRoute ? hit.at : p;
   if (!meMark) meMark = L.marker(show, { icon: icon('me', '●', 28), zIndexOffset: 1000 }).addTo(map); else meMark.setLatLng(show);
   map.setView(show, 17, { animate: false });
-  const kmh = speed == null ? null : Math.round(speed * 3.6);
-  $('speed').textContent = kmh ?? '--'; $('speed').className = kmh > 30 ? 'over' : '';
+  const kmh = speed == null ? null : Math.round(speed * 3.6), lim = Math.min(30, G.limitAt(r, onRoute ? hit.pos : n.pos ?? -1) ?? 30);   // 原付は30km/hまで
+  $('speed').textContent = kmh ?? '--'; $('limit').textContent = `制限${lim}`;
+  document.querySelector('.speedo').classList.toggle('over', kmh > lim);
+  updateWeather(p);
   if (n.wait) return;
   if (acc > 60) return banner('', '…', '', '現在地があいまいです', '正確な位置が取れるまで、標識を見て走ってください');
   if (!onRoute) { if (++n.off >= 4) reroute(p); return; }
@@ -260,7 +262,7 @@ function fix(p, speed, acc) {
   banner(t.kind || '', G.ARROW[t.type] || '●', d >= 1000 ? (d / 1000).toFixed(1) + 'km' : Math.round(d / 10) * 10 + 'm', G.label(t),
     t.kind === 'two' ? '左端を直進 → 渡った先で右を向いて待つ → 信号が青で進む' : t.kind === 'check' ? t.why : [t.name, soon].filter(Boolean).join('｜'));
   const goal = t.type >= 4 && t.type <= 6;
-  scene({ angle: G.turnAngle(t), kind: goal ? null : t.kind, dist: d, junction: goal ? null : t.junction });
+  scene({ angle: G.turnAngle(t), kind: goal ? null : t.kind, dist: d, junction: goal ? null : t.junction, name: goal ? '' : t.name });
   const step = d <= 60 ? 60 : d <= 300 ? 300 : 0;   // 同じ距離の案内は1回だけ
   if (step && !n.said.has(i + ':' + step)) { n.said.add(i + ':' + step); if (step === 60) n.said.add(i + ':300'); say(G.speech(t, d) + (soon && soon + 'です。')); }
 }
@@ -272,6 +274,28 @@ async function reroute(p) {
     from = p; $('from').value = '道を外れた場所'; drawPins();
     routes = got; choose(got[0], true); n.route = cur; n.pos = null; n.off = 0; n.said.clear();
   } catch (e) { if (nav === n) $('nsub').textContent = explain(e); } finally { n.wait = false; }
+}
+
+// ---- 天気（Open-Meteo）。位置は約1km単位に丸めて送る。10分に1回まで ----
+const WX = [[0, '☀️', '快晴'], [1, '🌤️', '晴れ'], [2, '⛅', '晴れ時々くもり'], [3, '☁️', 'くもり'], [48, '🌫️', '霧'], [57, '🌦️', '霧雨'], [67, '🌧️', '雨'], [77, '🌨️', '雪'], [82, '🌦️', 'にわか雨'], [86, '🌨️', 'にわか雪'], [99, '⛈️', '雷雨']];
+let wx = { key: '', t: 0, busy: false };
+async function updateWeather(at) {
+  if (!at) return;
+  const lat = at[0].toFixed(2), lon = at[1].toFixed(2), key = lat + ',' + lon;
+  if (wx.busy || (key === wx.key && Date.now() - wx.t < 600000) || (wx.key && Date.now() - wx.t < 120000)) return;
+  wx.busy = true;
+  try {
+    const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=precipitation_probability&forecast_hours=2&wind_speed_unit=ms&timezone=Asia%2FTokyo`)).json();
+    const c = j.current, [, ic, word] = WX.find(w => c.weather_code <= w[0]) || WX[3];
+    const rain = Math.max(0, ...((j.hourly || {}).precipitation_probability || []).filter(v => v != null));
+    const parts = [`${ic} ${word} ${Math.round(c.temperature_2m)}℃`, `体感${Math.round(c.apparent_temperature)}℃`];
+    if (c.wind_speed_10m >= 4) parts.push(`風${Math.round(c.wind_speed_10m)}m/s`);
+    if (rain >= 30) parts.push(`2時間以内の雨${rain}%`);
+    const short = `${ic} ${Math.round(c.temperature_2m)}℃ 体感${Math.round(c.apparent_temperature)}℃` + (c.wind_speed_10m >= 4 ? ` 💨${Math.round(c.wind_speed_10m)}m/s` : '') + (rain >= 30 ? ` ☔${rain}%` : '');
+    $('wxtop').textContent = parts.join('・'); $('wx').textContent = short;   // 案内中は短く
+    $('wxtop').hidden = $('wx').hidden = false;
+    wx.key = key; wx.t = Date.now();
+  } catch { /* 天気が取れなくても案内は続ける */ } finally { wx.busy = false; }
 }
 
 // ---- 新しい版 ----
@@ -306,9 +330,9 @@ function boot() {
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) keepScreenOn(); });
 }
-if (store.get('agreed', false)) boot();
+if (store.get('agreed', 0) === 2) boot();   // 送り先が増えたら数字を上げて、もう一度確認する
 else {
   $('consent').showModal(); $('consent').oncancel = e => e.preventDefault();
-  $('agree').onclick = () => { store.set('agreed', true); $('consent').close(); boot(); };
+  $('agree').onclick = () => { store.set('agreed', 2); $('consent').close(); boot(); };
   $('deny').onclick = () => document.body.replaceChildren(el('p', '外部には何も送っていません。使うときは、このページを開き直してください。'));
 }
