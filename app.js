@@ -120,12 +120,16 @@ async function plan() {
 const mins = s => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`; };
 function choose(r, keepView) {
   cur = r; $('routes').replaceChildren(); $('startrow').hidden = false;
-  for (const x of routes) {
-    const b = el('button', `${mins(x.sec)}・${x.km.toFixed(1)}km`, 'route');
+  routes.forEach((x, i) => {
+    const b = el('button', null, 'route'), tags = el('div', null, 'tags');
     b.setAttribute('aria-pressed', x === r);
-    b.append(el('small', `二段階右折 ${G.count(x, 'two')}回／標識を確認 ${G.count(x, 'check')}回${x.ferry ? '／フェリーあり' : ''}${x.toll ? '／有料の道あり' : ''}`));
-    b.onclick = () => choose(x); $('routes').append(b);
-  }
+    b.append(el('b', mins(x.sec)), el('span', `${x.km.toFixed(1)}km`, 'km'));
+    if (!i) tags.append(el('span', 'おすすめ', 'chip best'));
+    tags.append(el('span', `二段階右折 ${G.count(x, 'two')}回`, 'chip two'), el('span', `標識を確認 ${G.count(x, 'check')}回`, 'chip check'));
+    if (x.ferry) tags.append(el('span', 'フェリーあり', 'chip'));
+    if (x.toll) tags.append(el('span', '有料の道あり', 'chip'));
+    b.append(tags); b.onclick = () => choose(x); $('routes').append(b);
+  });
   drawRoute(keepView); drawTurns();
 }
 function drawRoute(keepView) {
@@ -144,10 +148,12 @@ function drawTurns() {
   $('turns').replaceChildren();
   for (const t of cur.turns) {
     if (!G.label(t)) continue;
-    const li = el('li', null, t.kind || ''), h = el('button', `${(t.pos / 1000).toFixed(1)}km　${G.ARROW[t.type] || ''} ${G.label(t)}`, 'head');
-    h.onclick = () => map.setView(t.at, 18); li.append(h);
-    if (t.name) li.append(el('div', t.name));
-    if (t.why) li.append(el('div', t.why, 'why'));
+    const end = t.type >= 4 && t.type <= 6, li = el('li', null, t.kind || ''), body = el('div', null, 'body');
+    const h = el('button', G.label(t), 'head');
+    h.onclick = () => map.setView(t.at, 18);
+    li.append(el('span', t.type <= 3 ? '出' : end ? '着' : G.ARROW[t.type] || '●', 'ico'), body);
+    body.append(h, el('div', `${(t.pos / 1000).toFixed(1)}km${t.name ? '・' + t.name : ''}`, 'meta'));
+    if (t.why) body.append(el('div', t.why, 'why'));
     if (t.autoKind && t.autoKind !== 'uturn') {
       const f = el('div', null, 'fix');
       for (const [k, w] of [['two', '二段階だった'], ['small', 'ふつうに曲がれた'], [null, '自動に戻す']]) {
@@ -156,7 +162,7 @@ function drawTurns() {
         if (k) b.setAttribute('aria-pressed', !!t.fixed && t.kind === k);
         b.onclick = () => setFix(t, k); f.append(b);
       }
-      li.append(f);
+      body.append(f);
     }
     $('turns').append(li);
   }
@@ -240,7 +246,8 @@ function fix(p, speed, acc) {
   if (!onRoute) { if (++n.off >= 4) reroute(p); return; }
   n.off = 0; n.pos = hit.pos;
   const total = r.cum[r.cum.length - 1], rest = total - hit.pos;
-  $('left').textContent = `あと${(rest / 1000).toFixed(1)}km 約${mins(r.sec * rest / total)}`;
+  const eta = new Date(Date.now() + r.sec * rest / total * 1000);
+  $('left').replaceChildren(el('b', `${(rest / 1000).toFixed(1)}km`), el('span', `約${mins(r.sec * rest / total)}・${eta.getHours()}:${String(eta.getMinutes()).padStart(2, '0')}着`));
   const i = r.turns.findIndex((t, k) => k && G.label(t) && t.pos > hit.pos + 3), t = r.turns[i];
   if (!t || rest < 25) {
     n.done = true; stopTracking(n); banner('', '●', '', '目的地に着きました', ''); scene(null); $('left').textContent = ''; return say('目的地に着きました。案内を終わります。');
