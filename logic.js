@@ -390,6 +390,51 @@
     return [{ name: h.name, at: h.at, kind: h.kind || '', addr: h.addr || '' }, ...list.filter(x => !sameSpot(x, h))].slice(0, max);
   }
 
+  // ---- Mapbox（キーを入れたときだけ）: ルートを Mapbox の地図に重ねて、交差点ごとの車線の矢印・信号・一時停止をもらう ----
+  // ルートを40mおきの点にして、100点ずつに分ける（Map Matching API は1回100点まで）
+  function mapboxChunks(r, step = 40, size = 100, max = 10) {
+    const total = r.cum[r.cum.length - 1], pts = [];
+    for (let d = 0; d < total; d += step) pts.push(pointAt(r, d));   // まっすぐで点が少ない道も、同じ間隔で
+    pts.push(r.shape[r.shape.length - 1]);
+    const out = [];
+    for (let i = 0; i < pts.length - 1 && out.length < max; i += size - 1) out.push(pts.slice(i, i + size));
+    return out;
+  }
+  const MB_BITS = { straight: 2, 'sharp left': 4, left: 8, 'slight left': 16, 'slight right': 32, right: 64, 'sharp right': 128, uturn: 256 };
+  // Map Matching の答えから、交差点の一覧 {at, lanes, signal, stop}
+  function mapboxIntersections(res) {
+    const out = [];
+    for (const m of (res && res.matchings) || []) for (const l of m.legs || []) for (const st of l.steps || []) for (const x of st.intersections || []) {
+      if (!x.location) continue;
+      out.push({
+        at: [x.location[1], x.location[0]], signal: !!x.traffic_signal, stop: !!x.stop_sign,
+        lanes: Array.isArray(x.lanes) && x.lanes.length > 1 ? x.lanes.map(a => ({ dirs: (a.indications || []).reduce((v, k) => v | (MB_BITS[k] || 0), 0), go: a.active ? 2 : a.valid ? 1 : 0 })) : null
+      });
+    }
+    return out;
+  }
+  function applyMapbox(r, xs) {
+    r.stops = r.stops || [];
+    for (const x of xs) {
+      const hit = locate(r, x.at); if (hit.off > 20) continue;
+      if (x.stop && !r.stops.some(s => Math.abs(s.pos - hit.pos) < 20)) r.stops.push({ pos: Math.max(0, hit.pos - 5) });   // 停止線は交差点の少し手前
+      const t = r.turns.find(t => t.type > 3 && t.junction && Math.abs(t.pos - hit.pos) < 20);
+      if (!t) continue;
+      if (x.signal) { if (t.facts) t.facts = { ...t.facts, signal: true }; t.junction.signal = true; }
+      if (x.stop) t.stop = true;
+      if (x.lanes) {
+        const me = t.junction.legs.find(g => g.me);
+        if (me) { me.in = x.lanes.length; me.checked = true; me.src = 'Mapbox'; }
+        t.junction.lanes = x.lanes; t.tl = x.lanes.length;
+      }
+      const j = decide(t.type, t.facts, t.tl, t.signs || {});
+      if (j) { t.autoKind = j.kind; t.autoWhy = j.why; }
+    }
+    r.stops.sort((a, b) => a.pos - b.pos);
+    r.mapbox = true;
+    return r;
+  }
+
   // ---- AI（Gemini）で探す: 言葉の意味を読み取る・見つかった場所を条件で並べ直す ----
   // 送るのは検索した言葉と、見つかった場所の名前・種類・営業時間などだけ（自分の位置は送らない）
   const CAT_NAMES = () => PLACES.map(c => c[1]);
@@ -436,6 +481,6 @@ JSONだけを返してください: {"order":[{"i":0,"why":"..."}]}`;
     return top.length ? [...top, ...list.filter((h, i) => !seen.has(i))] : list;
   }
 
-  const api = { aiAskPrompt, aiRankPrompt, aiJson, mergeQuery, aiReorder, decide, facts, detailQL, applyDetails, dirLanes, applyWays, laneAt, placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
+  const api = { mapboxChunks, mapboxIntersections, applyMapbox, aiAskPrompt, aiRankPrompt, aiJson, mergeQuery, aiReorder, decide, facts, detailQL, applyDetails, dirLanes, applyWays, laneAt, placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

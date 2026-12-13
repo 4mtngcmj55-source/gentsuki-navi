@@ -262,15 +262,27 @@ async function plan() {
   finally { busy = false; $('go').disabled = false; }
 }
 const mins = s => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`; };
-// ルート沿いの標識・一時停止・信号を OpenStreetMap から取る（取れなくても案内はできる）
+// ルート沿いの標識・一時停止・信号を OpenStreetMap から、（キーがあれば）交差点の車線を Mapbox から取る。取れなくても案内はできる
+async function mapboxMatch(r, token) {
+  const xs = [];
+  for (const pts of G.mapboxChunks(r)) {
+    const coords = pts.map(p => p[1].toFixed(6) + ',' + p[0].toFixed(6)).join(';');
+    const j = await getJson(`https://api.mapbox.com/matching/v5/mapbox/driving/${coords}?access_token=${encodeURIComponent(token)}&steps=true&overview=false&tidy=false&language=ja&waypoints=0;${pts.length - 1}&radiuses=${pts.map(() => 20).join(';')}`, {}, 15000);
+    xs.push(...G.mapboxIntersections(j));
+  }
+  return xs;
+}
 async function loadDetails(r) {
   if (r.details || r.loading) return;
-  const ql = G.detailQL(r); if (!ql) return;
   r.loading = true;
+  const ql = G.detailQL(r), mb = store.get('mbkey', '');
   try {
-    G.applyDetails(r, await overpass(ql)); G.refix(r, fixes);
-    if (cur === r && !nav) choose(r, true);
-  } catch { /* つながらないときは、経路サービスの情報だけで案内する */ } finally { r.loading = false; }
+    const [els, xs] = await Promise.all([ql ? overpass(ql).catch(() => null) : null, mb ? mapboxMatch(r, mb).catch(() => null) : null]);
+    if (els) G.applyDetails(r, els);
+    if (xs) G.applyMapbox(r, xs);
+    if (els || xs) { G.refix(r, fixes); if (cur === r && !nav) choose(r, true); }
+    if (mb && !xs && cur === r && !nav) msg('Mapbox から車線の情報が取れませんでした（キーか通信を確認してください）。', true);
+  } finally { r.details = true; r.loading = false; }
 }
 function choose(r, keepView) {
   cur = r; loadDetails(r); $('routes').replaceChildren(); $('startrow').hidden = false;
@@ -511,7 +523,7 @@ function boot() {
   $('compass').onclick = () => { hup = !hup; store.set('hup', hup); sizeMap(); if (meMark) follow(meMark.at(), null, 0); };
   window.addEventListener('resize', () => { if (nav) sizeMap(); });
   $('server').value = store.get('server', DEFAULT_SERVER); $('server').onchange = () => store.set('server', server());
-  for (const k of ['gkey', 'ykey', 'aikey']) { $(k).value = store.get(k, ''); $(k).onchange = () => store.set(k, $(k).value.trim()); }
+  for (const k of ['gkey', 'ykey', 'aikey', 'mbkey']) { $(k).value = store.get(k, ''); $(k).onchange = () => store.set(k, $(k).value.trim()); }
   $('forget').onclick = () => { store.set('recent', []); msg('最近選んだ場所を消しました。'); };
   $('gps').onclick = useGps; $('find').onclick = () => find('to'); $('findfrom').onclick = () => find('from'); $('go').onclick = plan;
   $('start').onclick = () => begin(false); $('demo').onclick = () => begin(true); $('stop').onclick = end;

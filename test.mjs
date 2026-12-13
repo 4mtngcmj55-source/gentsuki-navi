@@ -173,4 +173,25 @@ assert.equal(G.aiJson('ごめんなさい'), null); assert.equal(G.aiJson('{壊�
   const rp = G.aiRankPrompt('24時間のジム', ['24時間'], [{ name: 'エニタイム', d: 1234, hours: '24/7', at: [35, 139] }]);
   assert.match(rp, /"hours":"24\/7"/); assert.match(rp, /"km":1.2/); assert.doesNotMatch(rp, /35|139/, '位置は送らない');
 }
+
+// Mapbox の車線・信号・一時停止
+{
+  const shape = [[35, 139], [35.0072, 139], [35.0072, 139.004]], cum = [0];
+  for (let i = 1; i < 3; i++) cum.push(cum[i - 1] + G.dist(shape[i - 1], shape[i]));
+  const r = { shape, cum, stops: [], turns: [{ type: 1, pos: 0 }, { type: 10, pos: cum[1], at: shape[1], facts: { lanes: 2, signal: false }, tl: 0, signs: {}, junction: { legs: [{ angle: 180, in: 2, out: 2, me: true }, { angle: 90, in: 1, out: 1, exit: true }], lanes: [], signal: false } }, { type: 4, pos: cum[2] }] };
+  assert.equal(G.mapboxChunks(r).length, 1, '1.2kmなら1回');
+  const ch = G.mapboxChunks(r, 10, 50);
+  assert.equal(ch.length, 3, '10mおき・50点ずつなら3回'); assert.deepEqual(ch[1][0], ch[0][49], 'つなぎ目は重ねる');
+  const xs = G.mapboxIntersections({ matchings: [{ legs: [{ steps: [{ intersections: [
+    { location: [139, 35.0036], stop_sign: true },
+    { location: [139.00002, 35.0072], traffic_signal: true, lanes: [{ indications: ['left', 'straight'], valid: true }, { indications: ['straight'], valid: true }, { indications: ['right'], valid: true, active: true }] },
+    { location: [139.1, 35.1], traffic_signal: true }] }] }] }] });
+  assert.deepEqual(xs[1].lanes, [{ dirs: 10, go: 1 }, { dirs: 2, go: 1 }, { dirs: 64, go: 2 }]);
+  G.applyMapbox(r, xs);
+  const t = r.turns[1];
+  assert.equal(r.stops.length, 1, '途中の一時停止'); assert.equal(t.junction.legs[0].in, 3, '右折レーンを入れて3車線');
+  assert.equal(t.autoKind, 'two', '信号あり・右折レーンで3車線 → 二段階右折'); assert.equal(t.junction.legs[0].src, 'Mapbox');
+  assert.match(S.draw({ angle: 90, kind: 'two', dist: 100, junction: t.junction }), /<i>Mapbox<\/i>/);
+  assert.deepEqual(G.mapboxIntersections(null), []);
+}
 console.log('全部OK');

@@ -409,7 +409,7 @@
   function laneInfo(me, exit, none, turning) {
     if (none) return '<div class="laneinfo">車線のデータなし</div>';
     const ok = g => g.checked || g.data, one = g => g.in === 0 || g.out === 0;
-    const row = (label, n, g) => `<div><span>${label}</span><b>${n}車線</b>${one(g) ? '<i>一方通行</i>' : ''}${ok(g) ? '' : '<i>推定</i>'}</div>`;
+    const row = (label, n, g) => `<div><span>${label}</span><b>${n}車線</b>${one(g) ? '<i>一方通行</i>' : ''}${ok(g) ? '' : '<i>推定</i>'}${g.src ? `<i>${g.src}</i>` : ''}</div>`;
     let s = row('手前', me.in, me);
     if (exit) s += row(turning ? '曲がる先' : 'この先', exit.out, exit);
     return `<div class="laneinfo">${s}</div>`;
