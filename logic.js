@@ -1,0 +1,125 @@
+// 原付ナビの判断部分（画面に関係しない計算だけ）。test.mjs で確認できる。
+(function (root) {
+  'use strict';
+  const RIGHT = [9, 10, 11, 18, 20];   // 右折あつかいの案内番号（Valhalla）
+  const UTURN = [12, 13];
+
+  function decode(s) {
+    let i = 0, la = 0, lo = 0; const out = [];
+    const next = () => { let r = 0, h = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << h; h += 5; } while (b >= 32); return r & 1 ? ~(r >> 1) : r >> 1; };
+    while (i < s.length) { la += next(); lo += next(); out.push([la / 1e6, lo / 1e6]); }
+    return out;
+  }
+  const rad = d => d * Math.PI / 180;
+  function dist(a, b) {
+    const x = rad(b[1] - a[1]) * Math.cos(rad((a[0] + b[0]) / 2)), y = rad(b[0] - a[0]);
+    return Math.hypot(x, y) * 6371000;
+  }
+  function bearing(a, b) {
+    const x = (b[1] - a[1]) * Math.cos(rad(a[0])), y = b[0] - a[0];
+    return (Math.atan2(x, y) * 180 / Math.PI + 360) % 360;
+  }
+  const angle = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+  function cumulative(p) { const c = [0]; for (let i = 1; i < p.length; i++) c.push(c[i - 1] + dist(p[i - 1], p[i])); return c; }
+
+  // 道路交通法34条5項: 信号のある交差点 + 進む側の車線が3つ以上 → 二段階右折（標識があれば標識が優先）。
+  // kind: two=二段階 / check=標識を確認 / small=ふつうの右折 / uturn / null=右折ではない
+  function judge(type, edges, idx, prevIdx) {
+    if (UTURN.includes(type)) return { kind: 'uturn', why: '' };
+    if (!RIGHT.includes(type)) return null;
+    if (!edges || !edges.length) return { kind: 'check', why: '車線と信号の情報が取れませんでした' };
+    let back = 0, lanes = 0, signal = false;
+    for (let i = edges.length - 1; i >= 0; i--) {
+      const e = edges[i];
+      if (e.end_shape_index > idx) continue;
+      if (e.end_shape_index <= prevIdx || back > 60) break;
+      if (back <= 40 && (e.traffic_signal || (e.end_node && e.end_node.traffic_signal))) signal = true;
+      if (!e.internal_intersection) lanes = Math.max(lanes, e.lane_count || 0);
+      back += (e.length || 0) * 1000;
+    }
+    const gentle = type !== 10 && type !== 11;
+    if (!lanes) return { kind: 'check', why: '車線の情報がありません' };
+    if (signal && lanes >= 3) return gentle
+      ? { kind: 'check', why: `信号あり・${lanes}車線。ゆるい右方向なので、右折にあたるか確認` }
+      : { kind: 'two', why: `信号あり・進む側が${lanes}車線` };
+    if (signal && lanes === 2) return { kind: 'check', why: '信号あり・2車線。右折レーンが増えて3車線なら二段階右折' };
+    if (!signal && lanes >= 3) return { kind: 'check', why: `${lanes}車線。地図に信号の登録がないので、信号があれば二段階右折` };
+    return { kind: 'small', why: signal ? '信号あり・進む側は1車線' : '地図では信号なし・2車線以下' };
+  }
+
+  // 自分で直した交差点（40m以内・同じ向きから入るとき）を優先
+  function applyFix(t, fixes) {
+    const f = fixes.find(f => dist(f.at, t.at) < 40 && angle(f.heading, t.heading) < 45);
+    return f ? { ...t, kind: f.kind, why: '自分で確認して直した場所', fixed: true } : { ...t, fixed: false };
+  }
+
+  function buildRoute(trip, edges) {
+    const leg = trip.legs[0], shape = decode(leg.shape), cum = cumulative(shape), ms = leg.maneuvers;
+    const turns = ms.map((m, i) => {
+      const k = m.begin_shape_index, j = judge(m.type, edges, k, i ? ms[i - 1].begin_shape_index : -1);
+      let a = k; while (a > 0 && cum[k] - cum[a] < 25) a--;
+      const names = m.street_names || [];
+      return {
+        type: m.type, pos: cum[k], at: shape[k], heading: a < k ? bearing(shape[a], shape[k]) : (m.bearing_after || 0),
+        name: names.find(n => /[^\x00-\x7F]/.test(n)) || (names[0] && /^\d+$/.test(names[0]) ? names[0] + '号' : ''),
+        kind: j && j.kind, why: j ? j.why : '', autoKind: j && j.kind, autoWhy: j ? j.why : ''
+      };
+    });
+    return { shape, cum, turns, km: trip.summary.length, sec: trip.summary.time, ferry: !!trip.summary.has_ferry, toll: !!trip.summary.has_toll };
+  }
+  const refix = (r, fixes) => { r.turns = r.turns.map(t => t.autoKind ? applyFix({ ...t, kind: t.autoKind, why: t.autoWhy }, fixes) : t); return r; };
+  const count = (r, k) => r.turns.filter(t => t.kind === k).length;
+
+  // 二段階右折が少ない順。ただし一番早い道の1.3倍より遅い道は後ろへ。
+  function rank(routes, avoidTwo) {
+    const best = Math.min(...routes.map(r => r.sec));
+    const cost = r => avoidTwo ? (r.sec > best * 1.3 ? 1000 : 0) + count(r, 'two') + count(r, 'check') * 0.5 : 0;
+    return [...routes].sort((a, b) => cost(a) - cost(b) || a.sec - b.sec);
+  }
+
+  // 現在地をルートの線に重ねる。last の近くを先に探し、外れていれば全体を探す。
+  function locate(r, p, last) {
+    const kx = Math.cos(rad(p[0]));
+    const scan = (from, to) => {
+      let best = { off: Infinity, pos: 0 };
+      for (let i = 1; i < r.shape.length; i++) {
+        if (r.cum[i] < from || r.cum[i - 1] > to) continue;
+        const a = r.shape[i - 1], b = r.shape[i];
+        const bx = (b[1] - a[1]) * kx, by = b[0] - a[0], px = (p[1] - a[1]) * kx, py = p[0] - a[0];
+        const len = bx * bx + by * by, t = len ? Math.max(0, Math.min(1, (px * bx + py * by) / len)) : 0;
+        const q = [a[0] + by * t, a[1] + (b[1] - a[1]) * t], off = dist(p, q);
+        if (off < best.off) best = { off, pos: r.cum[i - 1] + (r.cum[i] - r.cum[i - 1]) * t, at: q };
+      }
+      return best;
+    };
+    if (last != null) { const near = scan(last - 60, last + 600); if (near.off < 50) return near; }
+    return scan(-1, Infinity);
+  }
+  function pointAt(r, pos) {
+    const i = r.cum.findIndex(c => c >= pos);
+    if (i < 0) return r.shape[r.shape.length - 1];
+    if (i === 0) return r.shape[0];
+    const t = (pos - r.cum[i - 1]) / ((r.cum[i] - r.cum[i - 1]) || 1), a = r.shape[i - 1], b = r.shape[i];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  }
+
+  const WORD = { 9: '右方向', 10: '右折', 11: '鋭く右折', 12: 'Uターン', 13: 'Uターン', 14: '鋭く左折', 15: '左折', 16: '左方向', 17: '直進', 18: '右方向の分かれ道', 19: '左方向の分かれ道', 20: '右の出口', 21: '左の出口', 23: '右側の道', 24: '左側の道', 25: '合流', 26: 'ロータリーに入る', 27: 'ロータリーを出る', 28: 'フェリーに乗る', 29: 'フェリーを降りる', 37: '右に合流', 38: '左に合流' };
+  const ARROW = { 9: '↗', 10: '→', 11: '↘', 12: '↩', 13: '↩', 14: '↙', 15: '←', 16: '↖', 17: '↑', 18: '↗', 19: '↖', 20: '↗', 21: '↖', 23: '↗', 24: '↖', 26: '↻', 27: '↻' };
+  function label(t) {
+    if (t.type >= 4 && t.type <= 6) return '目的地';
+    if (t.type <= 3) return '出発';
+    if (t.kind === 'two') return '二段階右折';
+    if (t.kind === 'check') return '右折（標識を確認）';
+    if (t.kind === 'small') return t.type === 10 || t.type === 11 ? 'ふつうの右折' : WORD[t.type];
+    return WORD[t.type] || '';
+  }
+  function speech(t, m) {
+    const d = m > 60 ? `およそ${m >= 1000 ? (m / 1000).toFixed(1) + 'キロ' : Math.round(m / 50) * 50 + 'メートル'}先、` : 'まもなく、';
+    if (t.kind === 'two') return d + '二段階右折です。左端を走って、交差点をまっすぐ渡ってから向きを変えてください。';
+    if (t.kind === 'check') return d + '右折です。二段階右折かどうか、標識と車線を確認してください。';
+    if (t.kind === 'uturn') return d + 'ユーターンの案内です。できる場所か標識を確認してください。';
+    return d + label(t).replace('ふつうの', '') + 'です。';
+  }
+  const api = { decode, dist, bearing, judge, applyFix, refix, buildRoute, rank, count, locate, pointAt, label, speech, ARROW };
+  if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
+})(this);

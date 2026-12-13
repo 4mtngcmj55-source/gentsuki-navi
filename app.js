@@ -1,0 +1,283 @@
+'use strict';
+const $ = id => document.getElementById(id), G = Logic;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('gentsuki.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { localStorage.setItem('gentsuki.' + k, JSON.stringify(v)); }
+};
+const DEFAULT_SERVER = 'https://valhalla1.openstreetmap.de';
+let bans = store.get('bans', []), fixes = store.get('fixes', []);
+let from = null, to = null, routes = [], cur = null, map, layer, pins, meMark = null, nav = null, muted = false, busy = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const msg = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
+const icon = (cls, t, s = 26) => L.divIcon({ className: '', html: `<div class="pin ${cls}" style="width:${s}px;height:${s}px">${t}</div>`, iconSize: [s, s] });
+
+// ---- 外部サービス（利用ルールに合わせて1秒に1回まで） ----
+let gate = Promise.resolve();
+function call(url, body) {
+  const run = gate.then(async () => {
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), 25000);
+    try {
+      const r = await fetch(url, { signal: c.signal, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j) { const e = new Error('service'); e.status = r.status; e.code = j && j.error_code; throw e; }
+      return j;
+    } finally { clearTimeout(timer); }
+  });
+  gate = run.catch(() => {}).then(() => sleep(1100));
+  return run;
+}
+const server = () => ($('server').value.trim() || DEFAULT_SERVER).replace(/\/+$/, '');
+function explain(e) {
+  if ([170, 171, 442].includes(e.code)) return '原付で通れるルートが見つかりませんでした。出発地・目的地や「通らない道」を変えてみてください。';
+  if (e.code === 154) return '距離が長すぎて調べられません。';
+  if (e.status === 429) return '経路サービスが混んでいます。少し待ってからもう一度押してください。';
+  return '経路サービスにつながりませんでした。通信を確認して、もう一度押してください。';
+}
+
+// ---- 場所さがし ----
+const norm = s => s.normalize('NFKC').replace(/\s/g, '');
+async function search(q) {
+  const key = norm(q), c = map.getCenter(), here = [c.lat, c.lng];
+  let hits = [];
+  try {
+    hits = (await call('https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q)))
+      .map(x => ({ name: x.properties.title, at: [x.geometry.coordinates[1], x.geometry.coordinates[0]] }));
+  } catch { /* 次のサービスで探す */ }
+  let good = hits.filter(h => norm(h.name).includes(key));
+  if (!good.length) {
+    try {
+      good = (await call('https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&accept-language=ja&limit=6&q=' + encodeURIComponent(q)))
+        .map(x => ({ name: x.display_name, at: [+x.lat, +x.lon] }));
+    } catch (e) { if (!hits.length) throw e; }
+  }
+  // ぴったり同じ名前を先に、あとは近い順。同じ名前で近いもの（駅の出入口など）は1つにまとめる
+  const base = from || here, all = (good.length ? good : hits).map(h => ({ ...h, d: G.dist(base, h.at), same: norm(h.name) === key }));
+  all.sort((a, b) => b.same - a.same || a.d - b.d);
+  return all.filter((h, i) => !all.slice(0, i).some(x => x.name === h.name && G.dist(x.at, h.at) < 400)).slice(0, 6);
+}
+async function find(which) {
+  const q = $(which).value.trim(); if (!q) return;
+  msg('探しています…'); $('results').replaceChildren();
+  try {
+    const list = await search(q);
+    if ($(which).value.trim() !== q) return;
+    msg(list.length ? (which === 'to' ? '目的地' : '出発地') + 'を選んでください' : '見つかりませんでした。地図を押して決めることもできます。', !list.length);
+    for (const h of list) {
+      const b = el('button', h.name);
+      b.append(el('small', `${from ? '出発地' : '地図の中心'}から直線で約${(h.d / 1000).toFixed(1)}km`));
+      b.onclick = () => { setPlace(which, h.at, h.name); map.setView(h.at, 15); };
+      $('results').append(b);
+    }
+  } catch { msg('場所を探すサービスにつながりませんでした。地図を押して決められます。', true); }
+}
+function setPlace(which, at, name) {
+  if (which === 'from') from = at; else to = at;
+  $(which).value = name; $('results').replaceChildren(); msg(''); clearRoutes(); drawPins();
+}
+function useGps() {
+  if (!navigator.geolocation) return msg('この端末では現在地が使えません。地図を押して決めてください。', true);
+  msg('現在地を調べています…');
+  navigator.geolocation.getCurrentPosition(p => {
+    const at = [p.coords.latitude, p.coords.longitude];
+    setPlace('from', at, '現在地'); map.setView(at, 15);
+    if (p.coords.accuracy > 200) msg(`現在地に約${Math.round(p.coords.accuracy)}mのずれがありそうです。違うときは地図を押して直してください。`);
+  }, () => msg('現在地が取れませんでした。位置情報の許可を確認するか、地図を押して決めてください。', true), { enableHighAccuracy: true, timeout: 15000 });
+}
+
+// ---- ルート ----
+async function fetchRoutes(a, b, alternates) {
+  const r = await call(server() + '/route', {
+    locations: [{ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] }], costing: 'motor_scooter',
+    costing_options: { motor_scooter: { top_speed: 30 } }, units: 'kilometers', language: 'ja-JP', alternates,
+    exclude_locations: bans.map(x => ({ lat: x.at[0], lon: x.at[1] }))
+  });
+  const out = [];
+  for (const trip of [r.trip, ...(r.alternates || []).map(x => x.trip)]) {
+    let edges = null;   // 取れなければ右折は全部「標識を確認」になる
+    try { edges = (await call(server() + '/trace_attributes', { encoded_polyline: trip.legs[0].shape, costing: 'motor_scooter', shape_match: 'edge_walk' })).edges; } catch { /* 上のとおり */ }
+    out.push(G.refix(G.buildRoute(trip, edges), fixes));
+  }
+  return out;
+}
+function clearRoutes() {
+  routes = []; cur = null; $('routes').replaceChildren(); $('turns').replaceChildren(); $('startrow').hidden = true; layer.clearLayers();
+}
+async function plan() {
+  if (busy) return;
+  if (!from || !to) return msg(!to ? '目的地を決めてください（入力したら「探す」）' : '出発地を決めてください', true);
+  busy = true; $('go').disabled = true; clearRoutes(); msg('原付で通れる道と右折を調べています…（数秒かかります）');
+  const a = from, b = to, n = bans.length;
+  try {
+    const got = await fetchRoutes(a, b, 2);
+    if (a !== from || b !== to || n !== bans.length) msg('場所が変わりました。もう一度「ルートを出す」を押してください。');
+    else { routes = G.rank(got, $('avoid').checked); msg(''); choose(routes[0]); }
+  } catch (e) { msg(explain(e), true); }
+  finally { busy = false; $('go').disabled = false; }
+}
+const mins = s => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`; };
+function choose(r, keepView) {
+  cur = r; $('routes').replaceChildren(); $('startrow').hidden = false;
+  for (const x of routes) {
+    const b = el('button', `${mins(x.sec)}・${x.km.toFixed(1)}km`, 'route');
+    b.setAttribute('aria-pressed', x === r);
+    b.append(el('small', `二段階右折 ${G.count(x, 'two')}回／標識を確認 ${G.count(x, 'check')}回${x.ferry ? '／フェリーあり' : ''}${x.toll ? '／有料の道あり' : ''}`));
+    b.onclick = () => choose(x); $('routes').append(b);
+  }
+  drawRoute(keepView); drawTurns();
+}
+function drawRoute(keepView) {
+  layer.clearLayers();
+  for (const x of routes) if (x !== cur) L.polyline(x.shape, { color: '#8794a8', weight: 5, opacity: .7 }).on('click', e => { L.DomEvent.stop(e); if (!nav) choose(x); }).addTo(layer);
+  const line = L.polyline(cur.shape, { color: '#0b4ea2', weight: 7, opacity: .85, interactive: false }).addTo(layer);
+  for (const t of cur.turns) if (t.kind) L.marker(t.at, { icon: icon(t.kind, { two: '二', check: '?', uturn: 'U', small: '右' }[t.kind]), title: G.label(t) }).addTo(layer);
+  if (!keepView) map.fitBounds(line.getBounds(), { padding: [30, 30] });
+}
+function setFix(t, kind) {
+  fixes = fixes.filter(x => !G.applyFix(t, [x]).fixed);
+  if (kind) fixes.push({ at: t.at, heading: t.heading, kind });
+  store.set('fixes', fixes); routes.forEach(r => G.refix(r, fixes)); choose(cur, true);
+}
+function drawTurns() {
+  $('turns').replaceChildren();
+  for (const t of cur.turns) {
+    if (!G.label(t)) continue;
+    const li = el('li', null, t.kind || ''), h = el('button', `${(t.pos / 1000).toFixed(1)}km　${G.ARROW[t.type] || ''} ${G.label(t)}`, 'head');
+    h.onclick = () => map.setView(t.at, 18); li.append(h);
+    if (t.name) li.append(el('div', t.name));
+    if (t.why) li.append(el('div', t.why, 'why'));
+    if (t.autoKind && t.autoKind !== 'uturn') {
+      const f = el('div', null, 'fix');
+      for (const [k, w] of [['two', '二段階だった'], ['small', 'ふつうに曲がれた'], [null, '自動に戻す']]) {
+        if (!k && !t.fixed) continue;
+        const b = el('button', w);
+        if (k) b.setAttribute('aria-pressed', !!t.fixed && t.kind === k);
+        b.onclick = () => setFix(t, k); f.append(b);
+      }
+      li.append(f);
+    }
+    $('turns').append(li);
+  }
+}
+function drawPins() {
+  pins.clearLayers();
+  if (from) L.marker(from, { icon: icon('me', '出', 30) }).addTo(pins);
+  if (to) L.marker(to, { icon: icon('goal', '着', 30) }).addTo(pins);
+  $('bann').textContent = bans.length; $('bans').replaceChildren();
+  if (!bans.length) $('bans').append(el('p', '地図で道を押して「この道は通らない」を選ぶと、ここに入ります。'));
+  bans.forEach((b, i) => {
+    L.marker(b.at, { icon: icon('ban', '×'), title: '通らない道' }).addTo(pins);
+    const r = el('div', null, 'row'), g = el('button', `通らない道 ${i + 1}`), d = el('button', '取り消す');
+    r.style.marginTop = '6px'; g.style.flex = 1; g.onclick = () => map.setView(b.at, 18);
+    d.onclick = () => { bans.splice(i, 1); store.set('bans', bans); clearRoutes(); drawPins(); };
+    r.append(g, d); $('bans').append(r);
+  });
+}
+function addBan(at) {
+  if (map.getZoom() < 16) { map.setView(at, 17); return msg('道をまちがえないよう地図を拡大しました。もう一度、道の上を押してください。'); }
+  if (bans.length >= 50) return msg('通らない道は50か所までです。', true);
+  bans.push({ at }); store.set('bans', bans); clearRoutes(); drawPins(); msg('通らない道に入れました。');
+  if (from && to) plan();
+}
+function mapMenu(e) {
+  if (nav) return;
+  const at = [e.latlng.lat, e.latlng.lng], box = el('div', null, 'menu');
+  const add = (t, f) => { const b = el('button', t); b.onclick = () => { map.closePopup(); f(); }; box.append(b); };
+  add('ここから出発', () => setPlace('from', at, '地図で選んだ場所'));
+  add('ここへ行く', () => setPlace('to', at, '地図で選んだ場所'));
+  add('この道は通らない', () => addBan(at));
+  L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
+}
+
+// ---- 案内 ----
+function say(t) {
+  if (muted || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(t), v = speechSynthesis.getVoices().filter(v => v.lang.startsWith('ja'));
+  u.lang = 'ja-JP'; u.voice = v.find(x => x.localService) || v[0] || null; speechSynthesis.speak(u);
+}
+function banner(kind, arrow, dist, word, sub) {
+  $('next').className = kind; $('arrow').textContent = arrow; $('ndist').textContent = dist; $('nword').textContent = word; $('nsub').textContent = sub;
+}
+async function keepScreenOn() {
+  const n = nav; if (!n || !navigator.wakeLock) return;
+  try { const l = await navigator.wakeLock.request('screen'); if (nav === n) n.lock = l; else l.release(); } catch { /* 使えない端末 */ }
+}
+function stopTracking(n) { clearInterval(n.timer); if (n.watch != null) navigator.geolocation.clearWatch(n.watch); }
+function begin(demo) {
+  if (!cur || nav) return;
+  if (!demo && !navigator.geolocation) return msg('この端末では位置情報が使えません。', true);
+  nav = { demo, route: cur, pos: null, said: new Set(), off: 0, lastReroute: 0 };
+  $('drive').hidden = false; document.body.classList.add('driving'); map.closePopup(); map.invalidateSize(); keepScreenOn();
+  banner('', '', '', demo ? '試し走り' : '現在地を待っています', ''); $('left').textContent = ''; $('speed').textContent = '--'; $('speed').className = '';
+  say(demo ? '試し走りを始めます。' : '案内を始めます。標識と信号を優先してください。');
+  if (demo) { let d = 0; nav.timer = setInterval(() => { d += 12; fix(G.pointAt(nav.route, d), 30 / 3.6, 5); }, 500); return; }
+  nav.watch = navigator.geolocation.watchPosition(p => fix([p.coords.latitude, p.coords.longitude], p.coords.speed, p.coords.accuracy), e => {
+    if (!nav) return;
+    if (e.code === 1) { end(); msg('位置情報が許可されていません。ブラウザの設定で許可してください。', true); }
+    else banner('', '…', '', '現在地が取れません', '空が見える場所で待ってください');
+  }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+}
+function end() {
+  if (!nav) return;
+  stopTracking(nav); if (nav.lock) nav.lock.release().catch(() => {});
+  nav = null; if (meMark) { meMark.remove(); meMark = null; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  $('drive').hidden = true; document.body.classList.remove('driving'); map.invalidateSize(); if (cur) drawRoute();
+}
+function fix(p, speed, acc) {
+  const n = nav; if (!n || n.done) return;
+  const r = n.route, hit = G.locate(r, p, n.pos), onRoute = hit.off < 50, show = onRoute ? hit.at : p;
+  if (!meMark) meMark = L.marker(show, { icon: icon('me', '●', 28), zIndexOffset: 1000 }).addTo(map); else meMark.setLatLng(show);
+  map.setView(show, 17, { animate: false });
+  const kmh = speed == null ? null : Math.round(speed * 3.6);
+  $('speed').textContent = kmh ?? '--'; $('speed').className = kmh > 30 ? 'over' : '';
+  if (n.wait) return;
+  if (acc > 60) return banner('', '…', '', '現在地があいまいです', '正確な位置が取れるまで、標識を見て走ってください');
+  if (!onRoute) { if (++n.off >= 4) reroute(p); return; }
+  n.off = 0; n.pos = hit.pos;
+  const total = r.cum[r.cum.length - 1], rest = total - hit.pos;
+  $('left').textContent = `あと${(rest / 1000).toFixed(1)}km 約${mins(r.sec * rest / total)}`;
+  const i = r.turns.findIndex((t, k) => k && G.label(t) && t.pos > hit.pos + 3), t = r.turns[i];
+  if (!t || rest < 25) {
+    n.done = true; stopTracking(n); banner('', '●', '', '目的地に着きました', ''); $('left').textContent = ''; return say('目的地に着きました。案内を終わります。');
+  }
+  const d = t.pos - hit.pos, after = r.turns.slice(i + 1).find(x => G.label(x));
+  const soon = after && (after.kind === 'two' || after.kind === 'check') && after.pos - t.pos < 200 ? `そのあとすぐ${G.label(after)}` : '';
+  banner(t.kind || '', G.ARROW[t.type] || '●', d >= 1000 ? (d / 1000).toFixed(1) + 'km' : Math.round(d / 10) * 10 + 'm', G.label(t),
+    t.kind === 'two' ? '左端を走る → 交差点を直進 → 渡った先で右へ向きを変え、前の信号が青で進む' : t.kind === 'check' ? t.why : [t.name, soon].filter(Boolean).join('｜'));
+  const step = d <= 60 ? 60 : d <= 300 ? 300 : 0;   // 同じ距離の案内は1回だけ
+  if (step && !n.said.has(i + ':' + step)) { n.said.add(i + ':' + step); if (step === 60) n.said.add(i + ':300'); say(G.speech(t, d) + (soon && soon + 'です。')); }
+}
+async function reroute(p) {
+  const n = nav; if (n.demo || n.wait || Date.now() - n.lastReroute < 15000) return;
+  n.wait = true; n.lastReroute = Date.now(); banner('', '…', '', '道を外れました', 'ルートを調べ直しています'); say('ルートを調べ直します。');
+  try {
+    const got = await fetchRoutes(p, to, 0); if (nav !== n) return;
+    from = p; $('from').value = '道を外れた場所'; drawPins();
+    routes = got; choose(got[0], true); n.route = cur; n.pos = null; n.off = 0; n.said.clear();
+  } catch (e) { if (nav === n) $('nsub').textContent = explain(e); } finally { n.wait = false; }
+}
+
+// ---- 起動（許可をもらうまで外部には何も送らない） ----
+function boot() {
+  map = L.map('map').setView([36.2, 137.5], 6);
+  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '地図 <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a>｜経路 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>（<a href="https://opendatacommons.org/licenses/odbl/">ODbL</a>）/ FOSSGIS｜<a href="https://www.openstreetmap.org/fixthemap">地図の誤りを報告</a>' }).addTo(map);
+  layer = L.layerGroup().addTo(map); pins = L.layerGroup().addTo(map); map.on('click', mapMenu); drawPins();
+  $('server').value = store.get('server', DEFAULT_SERVER); $('server').onchange = () => store.set('server', server());
+  $('gps').onclick = useGps; $('find').onclick = () => find('to'); $('findfrom').onclick = () => find('from'); $('go').onclick = plan;
+  $('start').onclick = () => begin(false); $('demo').onclick = () => begin(true); $('stop').onclick = end;
+  $('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? '音を出す' : '音を消す'; if (muted && window.speechSynthesis) speechSynthesis.cancel(); };
+  $('avoid').onchange = () => { if (routes.length) { routes = G.rank(routes, $('avoid').checked); choose(routes[0]); } };
+  for (const w of ['from', 'to']) {
+    $(w).onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) find(w); };
+    $(w).oninput = () => { if (w === 'from') from = null; else to = null; clearRoutes(); drawPins(); };
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) keepScreenOn(); });
+}
+if (store.get('agreed', false)) boot();
+else {
+  $('consent').showModal(); $('consent').oncancel = e => e.preventDefault();
+  $('agree').onclick = () => { store.set('agreed', true); $('consent').close(); boot(); };
+  $('deny').onclick = () => document.body.replaceChildren(el('p', '外部には何も送っていません。使うときは、このページを開き直してください。'));
+}

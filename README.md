@@ -1,0 +1,26 @@
+# 原付ナビ
+
+原付一種（50cc以下と新基準原付）向けのナビです。自動車専用の道を避け、右折ごとに二段階右折かどうかの目安を出します。
+
+**使う:** https://4mtngcmj55-source.github.io/gentsuki-navi/
+
+判定は地図データからの推定です。現地の標識と信号が必ず優先です。走行中は画面を操作しないでください。
+
+## スマホで編集する
+1. GitHubにログインして、直したいファイルを開く
+2. 鉛筆のボタンを押して書き直す
+3. 「Commit changes」を押す。数分でアプリに反映される
+
+| ファイル | 中身 |
+|---|---|
+| `index.html` | 画面の文字・色・配置 |
+| `app.js` | 検索・地図・案内の動き |
+| `logic.js` | 二段階右折の判定 |
+| `test.mjs` | 判定の確認（`node test.mjs`） |
+| `server.js` / `start.bat` | パソコンの中だけで開くとき用 |
+
+## 使っているデータ
+- 地図・住所検索: 国土地理院
+- 経路: © OpenStreetMap contributors（ODbL）、FOSSGIS の Valhalla
+- 場所検索の予備: Nominatim（OpenStreetMap）
+- 地図の表示: Leaflet（`lib/leaflet/LICENSE`）
