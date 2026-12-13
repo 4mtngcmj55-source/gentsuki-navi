@@ -2,7 +2,14 @@
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>原付ナビ</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b1a38">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="原付ナビ">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="lib/leaflet/leaflet.min.css">
 <style>
 :root{--ink:#122036;--sub:#5d6b80;--line:#e3e8ef;--bg:#eef2f7;--blue:#1257c7;--navy:#0b1a38;--navy2:#18397a;--pale:#e6effd;--amber:#f2a600;--amberbg:#fff5d9;--red:#d93025;--green:#14915a;--orange:#f46d00;--r:16px;--shadow:0 1px 2px #0b1a3814,0 6px 18px #0b1a3812}
@@ -108,13 +115,14 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 .pin.small{background:var(--orange)}.pin.two{background:var(--blue)}.pin.check,.pin.uturn{background:var(--amber);color:#1c1600}.pin.ban{background:var(--red)}.pin.me{background:var(--green)}.pin.goal{background:var(--navy)}
 .tag{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px #0007;background:var(--orange);color:#fff}
 .tag.two{background:var(--blue)}.tag.check,.tag.uturn{background:var(--amber);color:#1c1600}
+#update{position:fixed;z-index:1000;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--navy);color:#fff;border:0;border-radius:99px;box-shadow:0 6px 20px #0006;font-weight:700;padding:8px 18px}
 .menu{display:grid;gap:6px;min-width:180px}
 .leaflet-popup-content-wrapper{border-radius:16px}
 @media(max-width:760px){body{grid-template-columns:100%;grid-template-rows:40dvh 1fr}#map{order:-1}#panel{border:0}.top{padding:14px 16px 42px}}
 @media(orientation:landscape){body.driving{grid-template-columns:1fr 1fr;grid-template-rows:100%}}
 </style></head><body>
 <main id="panel">
-<header class="top"><h1><span class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21V9h11"/><path d="M14 5l4 4-4 4"/></svg></span>原付ナビ</h1>
+<header class="top"><h1><img class="logo" src="icons/icon-192.png" alt="">原付ナビ</h1>
 <p>原付一種のための、二段階右折がわかるナビ</p></header>
 <section class="card trip">
 <div class="place">
@@ -152,9 +160,10 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 <div id="view" aria-hidden="true"></div>
 <div id="foot"><div class="speedo"><span id="speed">--</span><small>km/h</small></div><div id="left"></div><button id="mute">音を消す</button><button id="stop">終わる</button></div>
 </section>
-<dialog id="consent"><div class="top"><h1><span class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21V9h11"/><path d="M14 5l4 4-4 4"/></svg></span>はじめに</h1></div>
+<button id="update" hidden>新しい版があります。押すと更新</button>
+<dialog id="consent"><div class="top"><h1><img class="logo" src="icons/icon-192.png" alt="">はじめに</h1></div>
 <div class="in"><p>経路と場所を調べるため、出発地・目的地・現在地・検索した言葉を外部の地図サービスに送ります。</p>
 <p class="warn">走行中は操作せず、標識と信号を優先してください。</p>
 <div class="row"><button class="main" id="agree">使う</button><button id="deny">使わない</button></div></div></dialog>
-<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（古いファイルがスマホに残らないように） --><script src="logic.js?v=5"></script><script src="scene.js?v=5"></script><script src="app.js?v=5"></script>
+<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=6"></script><script src="scene.js?v=6"></script><script src="app.js?v=6"></script>
 </body></html>

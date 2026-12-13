@@ -274,6 +274,22 @@ async function reroute(p) {
   } catch (e) { if (nav === n) $('nsub').textContent = explain(e); } finally { n.wait = false; }
 }
 
+// ---- 新しい版 ----
+// ホーム画面のアプリは開きっぱなしになりやすいので、前に出てきたときに新しい版がないか調べる（案内中は調べない）
+const myVer = ((document.querySelector('script[src*="app.js?v="]') || {}).src || '').split('v=')[1];
+async function checkUpdate() {
+  if (nav || !myVer) return;
+  try {
+    const page = await (await fetch('./?check=' + Date.now(), { cache: 'no-store' })).text(), v = (page.match(/app\.js\?v=(\w+)/) || [])[1];
+    if (!v || v === myVer || nav) return;
+    if (!cur) location.reload(); else $('update').hidden = false;   // ルートを出している途中なら、押したときに更新
+  } catch { /* つながらないときは今の版のまま */ }
+}
+$('update').onclick = () => location.reload();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+checkUpdate();
+
 // ---- 起動（許可をもらうまで外部には何も送らない） ----
 function boot() {
   map = L.map('map').setView([36.2, 137.5], 6);

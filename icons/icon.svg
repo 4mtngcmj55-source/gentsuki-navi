@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb24f"/><stop offset=".55" stop-color="#ff7414"/><stop offset="1" stop-color="#dc410a"/></linearGradient>
+<radialGradient id="glow" cx=".22" cy=".12" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="road" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f4c8f"/><stop offset="1" stop-color="#0b1a38"/></linearGradient>
+<linearGradient id="arw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffeedd"/></linearGradient>
+<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="20" stdDeviation="20" flood-color="#5a1800" flood-opacity=".5"/></filter>
+</defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<rect width="1024" height="1024" fill="url(#glow)"/>
+<g filter="url(#sh)">
+<!-- 奥へ細くなる道 -->
+<path d="M482 250 L542 250 L590 470 L434 470 Z" fill="url(#road)"/>
+<!-- 横の道 -->
+<path d="M120 470 L904 470 L944 610 L80 610 Z" fill="url(#road)"/>
+<!-- 手前の道 -->
+<path d="M410 610 L614 610 L830 1024 L194 1024 Z" fill="url(#road)"/>
+</g>
+<g fill="none" stroke="#fff" stroke-width="10" opacity=".9" stroke-linecap="round">
+<path d="M130 482 H400 M624 482 H894"/><path d="M90 598 H380 M644 598 H934"/>
+<path d="M402 628 L230 1000 M622 628 L794 1000"/><path d="M440 462 L486 262 M584 462 L538 262"/>
+</g>
+<g fill="#fff" opacity=".9">
+<path d="M501 300h22l3 40h-28z"/><path d="M499 380h26l4 56h-34z"/>
+</g>
+<!-- 信号（青） -->
+<g transform="translate(160 150)" filter="url(#sh)">
+<rect x="0" y="0" width="250" height="96" rx="48" fill="#0b1a38"/>
+<circle cx="54" cy="48" r="28" fill="#36425c"/><circle cx="125" cy="48" r="28" fill="#36425c"/>
+<circle cx="196" cy="48" r="44" fill="#2fe08a" opacity=".28"/><circle cx="196" cy="48" r="29" fill="#3cf09a"/>
+</g>
+<!-- 右折の矢印（厚みつき） -->
+<g filter="url(#sh)">
+<path d="M440 960 L440 610 Q440 515 535 515 L640 515 L640 400 L860 545 L640 690 L640 575 L560 575 Q540 575 540 600 L540 960 Z" fill="#c9cfdc" transform="translate(0 22)"/>
+<path d="M440 960 L440 610 Q440 515 535 515 L640 515 L640 400 L860 545 L640 690 L640 575 L560 575 Q540 575 540 600 L540 960 Z" fill="url(#arw)"/>
+</g>
+</svg>
