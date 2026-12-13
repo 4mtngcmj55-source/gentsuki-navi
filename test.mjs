@@ -25,4 +25,10 @@ assert(Math.abs(h.pos - r.cum[1] / 2) < 2 && h.off < 12);
 const a = { sec: 100, turns: [{ kind: 'two' }] }, b = { sec: 120, turns: [] }, c = { sec: 200, turns: [] };
 assert.deepEqual(G.rank([c, a, b], true), [b, a, c]);
 assert.deepEqual(G.rank([c, b, a], false), [a, b, c]);
+assert.equal(G.turnAngle({ heading: 350, out: 80 }), 90, '右に直角');
+assert.equal(G.turnAngle({ heading: 10, out: 280 }), -90, '左に直角');
+const S = createRequire(import.meta.url)('./scene.js');
+for (const o of [null, { angle: 90, kind: 'two', dist: 200 }, { angle: 90, kind: 'small', dist: 0 }, { angle: -90, kind: null, dist: 50 },
+  { angle: 150, kind: 'check', dist: 10 }, { angle: -170, kind: null, dist: 0 }, { angle: 180, kind: 'uturn', dist: 30 }, { angle: 10, kind: null, dist: 500 }])
+  assert(/^<svg[^]*<\/svg>$/.test(S.draw(o)) && !/NaN|Infinity/.test(S.draw(o)), JSON.stringify(o));
 console.log('全部OK');

@@ -16,6 +16,7 @@
 | `index.html` | 画面の文字・色・配置 |
 | `app.js` | 検索・地図・案内の動き |
 | `logic.js` | 二段階右折の判定 |
+| `scene.js` | 案内中に出す、運転席から見た交差点と矢印の絵 |
 | `test.mjs` | 判定の確認（`node test.mjs`） |
 | `server.js` / `start.bat` | パソコンの中だけで開くとき用 |
 

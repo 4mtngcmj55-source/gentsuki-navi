@@ -38,17 +38,19 @@ function explain(e) {
 // ---- 場所さがし ----
 const norm = s => s.normalize('NFKC').replace(/\s/g, '');
 async function search(q) {
-  const key = norm(q), c = map.getCenter(), here = [c.lat, c.lng];
+  // 地図に見えている範囲の中だけを探す
+  const key = norm(q), c = map.getCenter(), here = [c.lat, c.lng], box = map.getBounds(), inView = h => box.contains(h.at);
   let hits = [];
   try {
     hits = (await call('https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q)))
-      .map(x => ({ name: x.properties.title, at: [x.geometry.coordinates[1], x.geometry.coordinates[0]] }));
+      .map(x => ({ name: x.properties.title, at: [x.geometry.coordinates[1], x.geometry.coordinates[0]] })).filter(inView);
   } catch { /* 次のサービスで探す */ }
   let good = hits.filter(h => norm(h.name).includes(key));
   if (!good.length) {
     try {
-      good = (await call('https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&accept-language=ja&limit=6&q=' + encodeURIComponent(q)))
-        .map(x => ({ name: x.display_name, at: [+x.lat, +x.lon] }));
+      const vb = [box.getWest(), box.getNorth(), box.getEast(), box.getSouth()].map(v => v.toFixed(5)).join(',');
+      good = (await call('https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&accept-language=ja&limit=6&bounded=1&viewbox=' + vb + '&q=' + encodeURIComponent(q)))
+        .map(x => ({ name: x.display_name, at: [+x.lat, +x.lon] })).filter(inView);
     } catch (e) { if (!hits.length) throw e; }
   }
   // ぴったり同じ名前を先に、あとは近い順。同じ名前で近いもの（駅の出入口など）は1つにまとめる
@@ -62,7 +64,7 @@ async function find(which) {
   try {
     const list = await search(q);
     if ($(which).value.trim() !== q) return;
-    msg(list.length ? (which === 'to' ? '目的地' : '出発地') + 'を選んでください' : '見つかりませんでした。地図を押して決めることもできます。', !list.length);
+    msg(list.length ? (which === 'to' ? '目的地' : '出発地') + 'を選んでください' : '地図に見えている範囲には見つかりませんでした。地図を縮小か移動して、もう一度探してください。', !list.length);
     for (const h of list) {
       const b = el('button', h.name);
       b.append(el('small', `${from ? '出発地' : '地図の中心'}から直線で約${(h.d / 1000).toFixed(1)}km`));
@@ -196,6 +198,7 @@ function say(t) {
   const u = new SpeechSynthesisUtterance(t), v = speechSynthesis.getVoices().filter(v => v.lang.startsWith('ja'));
   u.lang = 'ja-JP'; u.voice = v.find(x => x.localService) || v[0] || null; speechSynthesis.speak(u);
 }
+const scene = o => { $('view').innerHTML = Scene.draw(o); };
 function banner(kind, arrow, dist, word, sub) {
   $('next').className = kind; $('arrow').textContent = arrow; $('ndist').textContent = dist; $('nword').textContent = word; $('nsub').textContent = sub;
 }
@@ -209,7 +212,7 @@ function begin(demo) {
   if (!demo && !navigator.geolocation) return msg('この端末では位置情報が使えません。', true);
   nav = { demo, route: cur, pos: null, said: new Set(), off: 0, lastReroute: 0 };
   $('drive').hidden = false; document.body.classList.add('driving'); map.closePopup(); map.invalidateSize(); keepScreenOn();
-  banner('', '', '', demo ? '試し走り' : '現在地を待っています', ''); $('left').textContent = ''; $('speed').textContent = '--'; $('speed').className = '';
+  banner('', '', '', demo ? '試し走り' : '現在地を待っています', ''); scene(null); $('left').textContent = ''; $('speed').textContent = '--'; $('speed').className = '';
   say(demo ? '試し走りを始めます。' : '案内を始めます。標識と信号を優先してください。');
   if (demo) { let d = 0; nav.timer = setInterval(() => { d += 12; fix(G.pointAt(nav.route, d), 30 / 3.6, 5); }, 500); return; }
   nav.watch = navigator.geolocation.watchPosition(p => fix([p.coords.latitude, p.coords.longitude], p.coords.speed, p.coords.accuracy), e => {
@@ -240,12 +243,13 @@ function fix(p, speed, acc) {
   $('left').textContent = `あと${(rest / 1000).toFixed(1)}km 約${mins(r.sec * rest / total)}`;
   const i = r.turns.findIndex((t, k) => k && G.label(t) && t.pos > hit.pos + 3), t = r.turns[i];
   if (!t || rest < 25) {
-    n.done = true; stopTracking(n); banner('', '●', '', '目的地に着きました', ''); $('left').textContent = ''; return say('目的地に着きました。案内を終わります。');
+    n.done = true; stopTracking(n); banner('', '●', '', '目的地に着きました', ''); scene(null); $('left').textContent = ''; return say('目的地に着きました。案内を終わります。');
   }
   const d = t.pos - hit.pos, after = r.turns.slice(i + 1).find(x => G.label(x));
   const soon = after && (after.kind === 'two' || after.kind === 'check') && after.pos - t.pos < 200 ? `そのあとすぐ${G.label(after)}` : '';
   banner(t.kind || '', G.ARROW[t.type] || '●', d >= 1000 ? (d / 1000).toFixed(1) + 'km' : Math.round(d / 10) * 10 + 'm', G.label(t),
-    t.kind === 'two' ? '左端を走る → 交差点を直進 → 渡った先で右へ向きを変え、前の信号が青で進む' : t.kind === 'check' ? t.why : [t.name, soon].filter(Boolean).join('｜'));
+    t.kind === 'two' ? '左端を直進 → 渡った先で右を向いて待つ → 信号が青で進む' : t.kind === 'check' ? t.why : [t.name, soon].filter(Boolean).join('｜'));
+  scene({ angle: G.turnAngle(t), kind: t.type >= 4 && t.type <= 6 ? null : t.kind, dist: d });
   const step = d <= 60 ? 60 : d <= 300 ? 300 : 0;   // 同じ距離の案内は1回だけ
   if (step && !n.said.has(i + ':' + step)) { n.said.add(i + ':' + step); if (step === 60) n.said.add(i + ':300'); say(G.speech(t, d) + (soon && soon + 'です。')); }
 }

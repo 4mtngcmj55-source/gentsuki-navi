@@ -58,9 +58,10 @@
     const turns = ms.map((m, i) => {
       const k = m.begin_shape_index, j = judge(m.type, edges, k, i ? ms[i - 1].begin_shape_index : -1);
       let a = k; while (a > 0 && cum[k] - cum[a] < 25) a--;
-      const names = m.street_names || [];
+      let b = k; while (b < shape.length - 1 && cum[b] - cum[k] < 25) b++;
+      const names = m.street_names || [], heading = a < k ? bearing(shape[a], shape[k]) : (m.bearing_after || 0);
       return {
-        type: m.type, pos: cum[k], at: shape[k], heading: a < k ? bearing(shape[a], shape[k]) : (m.bearing_after || 0),
+        type: m.type, pos: cum[k], at: shape[k], heading, out: b > k ? bearing(shape[k], shape[b]) : (m.bearing_after ?? heading),
         name: names.find(n => /[^\x00-\x7F]/.test(n)) || (names[0] && /^\d+$/.test(names[0]) ? names[0] + '号' : ''),
         kind: j && j.kind, why: j ? j.why : '', autoKind: j && j.kind, autoWhy: j ? j.why : ''
       };
@@ -68,6 +69,8 @@
     return { shape, cum, turns, km: trip.summary.length, sec: trip.summary.time, ferry: !!trip.summary.has_ferry, toll: !!trip.summary.has_toll };
   }
   const refix = (r, fixes) => { r.turns = r.turns.map(t => t.autoKind ? applyFix({ ...t, kind: t.autoKind, why: t.autoWhy }, fixes) : t); return r; };
+  // 曲がる角度（右が+、左が-、度）。交差点の絵の矢印に使う
+  const turnAngle = t => ((t.out - t.heading) % 360 + 540) % 360 - 180;
   const count = (r, k) => r.turns.filter(t => t.kind === k).length;
 
   // 二段階右折が少ない順。ただし一番早い道の1.3倍より遅い道は後ろへ。
@@ -120,6 +123,6 @@
     if (t.kind === 'uturn') return d + 'ユーターンの案内です。できる場所か標識を確認してください。';
     return d + label(t).replace('ふつうの', '') + 'です。';
   }
-  const api = { decode, dist, bearing, judge, applyFix, refix, buildRoute, rank, count, locate, pointAt, label, speech, ARROW };
+  const api = { decode, dist, bearing, judge, applyFix, refix, buildRoute, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

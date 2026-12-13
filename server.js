@@ -1,7 +1,7 @@
 // このパソコンの中だけで原付ナビを開くための小さなサーバー（外からは見えません）
 const http = require('http'), fs = require('fs'), path = require('path'), { exec } = require('child_process');
 const PORT = 8791, HOME = `http://localhost:${PORT}/`;
-const PAGES = { '/': 'index.html', '/app.js': 'app.js', '/logic.js': 'logic.js' };
+const PAGES = { '/': 'index.html', '/app.js': 'app.js', '/logic.js': 'logic.js', '/scene.js': 'scene.js' };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
 const open = () => { if (!process.argv.includes('--no-open')) exec(`start "" "${HOME}"`); };
 http.createServer((req, res) => {
