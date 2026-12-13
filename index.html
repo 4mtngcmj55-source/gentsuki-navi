@@ -114,6 +114,11 @@ body.driving{grid-template-columns:100%;grid-template-rows:4fr 6fr}body.driving 
 #view{flex:1;min-height:0;position:relative;background:#cfe6fa}#scene{position:absolute;inset:0}#scene>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 #scene .lanebar{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);line-height:0;filter:drop-shadow(0 3px 8px #0006)}#scene .lanebar svg{display:block;max-width:calc(100vw - 16px);height:auto}
 body.driving .leaflet-control-zoom{display:none}
+#scene .laneinfo{position:absolute;left:10px;top:10px;z-index:2;display:grid;gap:2px;padding:6px 10px;border-radius:12px;background:#0b1a38c8;color:#fff;font-size:12px;line-height:1.35;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+#scene .laneinfo span{opacity:.75;margin-right:6px}#scene .laneinfo b{font-size:15px}#scene .laneinfo i{font-style:normal;font-size:10px;margin-left:5px;padding:0 5px;border-radius:99px;background:#ffffff2e}
+/* 交差点まで500mより遠いときは、下の絵を出さず地図を大きく */
+body.driving.far{grid-template-rows:1fr auto}body.driving.far #view{display:none}
+@media(orientation:landscape){body.driving.far{grid-template-columns:2fr 1fr;grid-template-rows:100%}}
 #foot{background:var(--navy);padding:8px 12px calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px}
 .speedo{flex:none;width:60px;height:60px;border-radius:50%;border:3px solid #ffffff38;display:grid;place-content:center;text-align:center;line-height:1;background:#ffffff0d}
 .speedo small{font-size:10px;opacity:.7;display:block;margin-top:2px}
@@ -190,5 +195,5 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 <div class="in"><p>経路・場所・天気を調べるため、出発地・目的地・現在地・検索した言葉（打っている途中も）と見ている地図の範囲を、外部の地図と天気のサービスに送ります。</p>
 <p class="warn">走行中は操作せず、標識と信号を優先してください。</p>
 <div class="row"><button class="main" id="agree">使う</button><button id="deny">使わない</button></div></div></dialog>
-<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=10"></script><script src="scene.js?v=10"></script><script src="app.js?v=10"></script>
+<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=11"></script><script src="scene.js?v=11"></script><script src="app.js?v=11"></script>
 </body></html>

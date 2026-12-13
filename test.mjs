@@ -30,7 +30,7 @@ assert.equal(G.turnAngle({ heading: 10, out: 280 }), -90, '左に直角');
 const S = createRequire(import.meta.url)('./scene.js');
 for (const o of [null, { angle: 90, kind: 'two', dist: 200 }, { angle: 90, kind: 'small', dist: 0 }, { angle: -90, kind: null, dist: 50 },
   { angle: 150, kind: 'check', dist: 10 }, { angle: -170, kind: null, dist: 0 }, { angle: 180, kind: 'uturn', dist: 30 }, { angle: 10, kind: null, dist: 500 }])
-  assert(/^<svg[^]*<\/svg>$/.test(S.draw(o)) && !/NaN|Infinity/.test(S.draw(o)), JSON.stringify(o));
+  assert(/^<svg[^]*<\/svg>(<div class="(lanebar|laneinfo)">[^]*<\/div>)*$/.test(S.draw(o)) && !/NaN|Infinity/.test(S.draw(o)), JSON.stringify(o));
 const u = { sec: 100, turns: [{ kind: 'uturn' }] }, v = { sec: 110, turns: [] };
 assert.deepEqual(G.rank([u, v], false), [v, u], 'Uターンのある道は後ろ');
 assert.deepEqual(G.rank([u, c], false), [u, c], 'ただし遅すぎる道よりは前');
@@ -134,5 +134,29 @@ assert.match(G.speech({ type: 10, kind: 'small', stop: true }, 300, '一番右�
   assert.match(svg, /lanebar/); assert.match(svg, /止まれ/); assert.match(svg, /小回り/);
   assert.match(S.draw({ road: { in: 2, out: 0 }, stopAt: 30, goalAt: 60, goal: 'right' }), /止まれ[\s\S]*着/);
   assert.ok(S.approach(500) > S.approach(100) && S.approach(9999) === S.approach(500), '500mから近づいて見える');
+}
+
+// 道のタグから向きごとの車線数
+assert.deepEqual(G.dirLanes({ lanes: '4' }), { f: 2, b: 2 });
+assert.deepEqual(G.dirLanes({ lanes: '5', 'lanes:forward': '3' }), { f: 3, b: 2 });
+assert.deepEqual(G.dirLanes({ lanes: '2', oneway: 'yes' }), { f: 2, b: 0 });
+assert.deepEqual(G.dirLanes({ oneway: '-1', lanes: '1' }), { f: 0, b: 1 });
+assert.deepEqual(G.dirLanes({ highway: 'residential' }), { f: null, b: null }, 'タグがなければわからない');
+// 交差点につながる道の車線数を、地図のタグで確かめて入れる
+{
+  const at = [35, 139], N = (dlat, dlon) => ({ lat: 35 + dlat, lon: 139 + dlon });
+  const t = { at, heading: 0, tl: 3, facts: { lanes: 2, signal: true }, junction: { legs: [{ angle: 180, in: 2, out: 2, me: true }, { angle: 90, in: 1, out: 1, exit: true }, { angle: -90, in: 1, out: 1 }] } };
+  G.applyWays(t, [
+    { type: 'way', tags: { highway: 'primary', lanes: '5', 'lanes:forward': '3' }, geometry: [N(-.002, 0), N(0, 0)] },          // 来た道（北向き）: 進む向き3、反対2
+    { type: 'way', tags: { highway: 'secondary', lanes: '4' }, geometry: [N(0, -.002), N(0, 0), N(0, .002)] },                // 横の道: 片側2
+    { type: 'way', tags: { highway: 'residential' }, geometry: [N(0, 0), N(.002, 0)] },                                       // タグなし
+    { type: 'way', tags: { highway: 'primary', lanes: '9' }, geometry: [N(0, .01), N(.002, .01)] }]);                          // 通っていない道
+  const [me, ex, lf] = t.junction.legs;
+  assert.deepEqual([me.in, me.out, me.checked], [3, 2, true]);
+  assert.deepEqual([ex.in, ex.out, ex.checked, lf.out, lf.checked], [2, 2, true, 2, true]);
+  assert.equal(t.facts.lanes, 3, '二段階右折の判定にも使う');
+  const info = S.draw({ angle: 90, kind: 'two', dist: 100, junction: t.junction });
+  assert.match(info, /手前<\/span><b>3車線/); assert.match(info, /曲がる先<\/span><b>2車線/); assert.doesNotMatch(info, /推定/);
+  assert.match(S.draw({ angle: 90, kind: 'two', dist: 100 }), /車線のデータなし/);
 }
 console.log('全部OK');

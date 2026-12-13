@@ -362,7 +362,7 @@ function begin(demo) {
   nav = { demo, route: cur, pos: null, said: new Set(), off: 0, lastReroute: 0 };
   $('drive').hidden = false; document.body.classList.add('driving'); map.closePopup(); keepScreenOn();
   for (const h of ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom', 'keyboard']) map[h].disable();   // 案内中は地図が自分についてくる
-  rot = 0; hu = 0; sizeMap();
+  rot = 0; hu = 0; document.body.classList.add('far'); sizeMap();
   banner('', '', '', demo ? '試し走り' : '現在地を待っています', ''); scene(null); $('left').textContent = ''; $('speed').textContent = '--'; $('speed').className = '';
   say(demo ? '試し走りを始めます。' : '案内を始めます。標識と信号を優先してください。');
   if (demo) { let d = 0; nav.timer = setInterval(() => { d += 12; fix(G.pointAt(nav.route, d), 30 / 3.6, 5); }, 500); return; }
@@ -377,9 +377,13 @@ function end() {
   stopTracking(nav); if (nav.lock) nav.lock.release().catch(() => {});
   nav = null; if (meMark) { meMark.remove(); meMark = null; }
   if (window.speechSynthesis) speechSynthesis.cancel();
-  $('drive').hidden = true; document.body.classList.remove('driving');
+  $('drive').hidden = true; document.body.classList.remove('driving', 'far');
   for (const h of ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom', 'keyboard']) map[h].enable();
   rot = 0; hu = 0; follow0(); sizeMap(); if (cur) drawRoute();
+}
+function setFar(on) {
+  if (document.body.classList.contains('far') === on) return;
+  document.body.classList.toggle('far', on); sizeMap();
 }
 function follow0() { const box = $('mapbox'); for (const v of ['--rot', '--hd', '--h']) box.style.removeProperty(v); }
 function fix(p, speed, acc, heading) {
@@ -402,7 +406,7 @@ function fix(p, speed, acc, heading) {
   $('left').replaceChildren(el('b', `${(rest / 1000).toFixed(1)}km`), el('span', `約${mins(r.sec * rest / total)}・${eta.getHours()}:${String(eta.getMinutes()).padStart(2, '0')}着`));
   const i = r.turns.findIndex((t, k) => k && G.label(t) && t.pos > hit.pos + 3), t = r.turns[i];
   if (!t || rest < 25) {
-    n.done = true; stopTracking(n); banner('', '●', '', '目的地に着きました', ''); scene({ road: { in: 1, out: 1 }, goalAt: 8 }); $('left').textContent = ''; return say('目的地に着きました。案内を終わります。');
+    n.done = true; stopTracking(n); setFar(false); banner('', '●', '', '目的地に着きました', ''); scene({ road: { in: 1, out: 1 }, goalAt: 8 }); $('left').textContent = ''; return say('目的地に着きました。案内を終わります。');
   }
   const d = t.pos - hit.pos, after = r.turns.slice(i + 1).find(x => G.label(x)), goal = t.type >= 4 && t.type <= 6;
   const soon = after && (after.kind === 'two' || after.kind === 'check') && after.pos - t.pos < 200 ? `そのあとすぐ${G.label(after)}` : '';
@@ -414,9 +418,11 @@ function fix(p, speed, acc, heading) {
   banner(t.kind || '', G.ARROW[t.type] || '●', d >= 1000 ? (d / 1000).toFixed(1) + 'km' : Math.round(d / 10) * 10 + 'm', G.label(t),
     [stopAt != null && `この先${Math.round(stopAt / 10) * 10}mで一時停止`,
       t.kind === 'two' ? '左端を直進 → 渡った先で右を向いて待つ → 信号が青で進む' : t.kind === 'check' ? t.why : [t.name, adv.text && adv.text + 'へ', t.stop && '一時停止', soon].filter(Boolean).join('｜')].filter(Boolean).join('｜'));
-  // 下の絵: 500mより先なら今走っている道、500m以内なら交差点が近づいてくる。曲がる前の一時停止と目的地は道の上に描く
-  if (goal) scene({ road, goalAt: d, goal: t.type === 5 ? 'right' : 'left', stopAt });
-  else if (stopAt != null || d > 500) scene({ road, stopAt });
+  // 下の絵: 次の交差点（目的地）まで500mより遠いあいだは出さずに地図だけ。500m以内で交差点が近づいてくる絵
+  setFar(d > 500);
+  if (d > 500) { /* 地図だけ */ }
+  else if (goal) scene({ road, goalAt: d, goal: t.type === 5 ? 'right' : 'left', stopAt });
+  else if (stopAt != null) scene({ road, stopAt });
   else scene(o);
   if (stopAt != null && stopAt <= 80 && !n.said.has('stop:' + sx.pos)) { n.said.add('stop:' + sx.pos); say('まもなく一時停止です。'); }
   const step = d <= 60 ? 60 : d <= 300 ? 300 : 0;   // 同じ距離の案内は1回だけ

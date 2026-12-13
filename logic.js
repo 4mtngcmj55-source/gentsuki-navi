@@ -82,9 +82,9 @@
     const ein = edges[a], eout = edges[b];
     if (!ein || ein.internal_intersection || ein.end_heading == null) return null;
     const lanes = e => Math.max(1, e.lane_count || 1), both = e => e.traversability === 'both';
-    const legs = [{ angle: 180, in: lanes(ein), out: both(ein) ? lanes(ein) : 0, known: lanes(ein), me: true }];
+    const legs = [{ angle: 180, in: lanes(ein), out: both(ein) ? lanes(ein) : 0, known: lanes(ein), me: true, data: !!ein.lane_count }];
     if (eout && eout.begin_heading != null)
-      legs.push({ angle: diff(eout.begin_heading, ein.end_heading), out: lanes(eout), in: both(eout) ? lanes(eout) : 0, known: lanes(eout), exit: true });
+      legs.push({ angle: diff(eout.begin_heading, ein.end_heading), out: lanes(eout), in: both(eout) ? lanes(eout) : 0, known: lanes(eout), exit: true, data: !!eout.lane_count });
     const nodes = edges.slice(a, b).map(e => e.end_node).filter(Boolean);
     for (const n of nodes) for (const x of n.intersecting_edges || []) {
       if (!x.driveability || x.begin_heading == null || x.use === 'service_road' && x.road_class === 'service_other') continue;   // 車の通れない道は描かない
@@ -172,13 +172,59 @@
     r.shape.forEach((p, i) => { if (r.cum[i] - last >= 20 || i === r.shape.length - 1) { pts.push(p); last = r.cum[i]; } });
     if (pts.length < 2 || pts.length > 1500) return '';   // 30kmくらいまで
     const ln = pts.map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(',');
-    return `[out:json][timeout:25];(node(around:20,${ln})["highway"~"^(traffic_signals|stop)$"];node(around:25,${ln})["traffic_sign"];);out;`;
+    // 曲がる交差点につながる道（車線数を地図のタグで確かめる）
+    const ways = r.turns.filter(t => t.junction && t.at).slice(0, 80)
+      .map(t => `way(around:15,${t.at[0].toFixed(5)},${t.at[1].toFixed(5)})["highway"]["highway"!~"^(footway|path|steps|cycleway|pedestrian|track|corridor|platform|bridleway|construction|proposed)$"];`).join('');
+    return `[out:json][timeout:25];(node(around:20,${ln})["highway"~"^(traffic_signals|stop)$"];node(around:25,${ln})["traffic_sign"];);out;`
+      + (ways ? `(${ways});out tags geom;` : '');
+  }
+  // 道のタグから、道の向き（f: 描いた向き、b: 逆向き）ごとの車線数。わからなければ null
+  function dirLanes(tg) {
+    const n = k => { const v = parseInt(tg[k], 10); return v > 0 ? v : null; };
+    const all = n('lanes'), both = n('lanes:both_ways') || 0;
+    if (tg.oneway === '-1') return { f: 0, b: all || n('lanes:backward') };
+    if (['yes', '1', 'true'].includes(tg.oneway) || tg.junction === 'roundabout' || (tg.highway === 'motorway' && tg.oneway !== 'no')) return { f: all || n('lanes:forward'), b: 0 };
+    let f = n('lanes:forward'), b = n('lanes:backward');
+    if (all && f && !b) b = Math.max(1, all - f - both);
+    if (all && b && !f) f = Math.max(1, all - b - both);
+    if (all && !f && !b) f = b = Math.max(1, Math.floor((all - both) / 2));
+    return { f, b };
+  }
+  // 交差点から出ていく道の向き（ways の形から）ごとに、出ていく車線・入ってくる車線を数えて、交差点の絵の道（leg）に入れる
+  function applyWays(t, ways) {
+    const jn = t.junction; if (!jn || !jn.legs || !t.at) return;
+    const got = new Map();
+    for (const w of ways) {
+      const g = (w.geometry || []).map(p => [p.lat, p.lon]); if (g.length < 2) continue;
+      let k = 0; g.forEach((p, i) => { if (dist(p, t.at) < dist(g[k], t.at)) k = i; });
+      if (dist(g[k], t.at) > 12) continue;   // この交差点を通っていない道
+      const { f, b } = dirLanes(w.tags || {});
+      const arm = (step, out, inn) => {
+        let j = k, d = 0;
+        while (j + step >= 0 && j + step < g.length && d < 20) { d += dist(g[j], g[j + step]); j += step; }
+        if (j === k) return;
+        const ang = diff(bearing(g[k], g[j]), t.heading), leg = jn.legs.reduce((best, l) => Math.abs(diff(l.angle, ang)) < Math.abs(diff(best.angle, ang)) ? l : best, jn.legs[0]);
+        if (Math.abs(diff(leg.angle, ang)) > 30) return;
+        const x = got.get(leg) || { out: null, in: null, n: 0 };
+        if (out != null) x.out = Math.max(x.out ?? 0, out);
+        if (inn != null) x.in = Math.max(x.in ?? 0, inn);
+        x.n++; got.set(leg, x);
+      };
+      arm(1, f, b); arm(-1, b, f);
+    }
+    for (const [leg, x] of got) {
+      if (x.out == null || x.in == null) continue;   // 車線数のタグがない道は、今までどおり
+      if (leg.me) { leg.road = x.in; t.facts = t.facts && { ...t.facts, lanes: x.in }; }
+      leg.out = x.out; leg.in = leg.me ? Math.max(x.in, t.tl || 0) : x.in; leg.checked = true;
+    }
   }
   // 日本の標識番号: 330 一時停止、327の8 原付の右折方法（二段階）、327の9 同（小回り）
   const SIGN = { stop: /(^|[^0-9])330([^0-9の_-]|$)/, two: /327\s*(の|-|_)?\s*8([^0-9]|$)/, small: /327\s*(の|-|_)?\s*9([^0-9]|$)/ };
   function applyDetails(r, els) {
     const stops = [];
     for (const t of r.turns) { t.signs = {}; t.stop = false; t.signalSeen = false; }
+    const ways = (els || []).filter(e => e.type === 'way');
+    for (const t of r.turns) applyWays(t, ways);
     for (const e of els || []) {
       if (e.lat == null) continue;
       const tg = e.tags || {}, ts = String(tg.traffic_sign || ''), hit = locate(r, [e.lat, e.lon]);
@@ -344,6 +390,6 @@
     return [{ name: h.name, at: h.at, kind: h.kind || '', addr: h.addr || '' }, ...list.filter(x => !sameSpot(x, h))].slice(0, max);
   }
 
-  const api = { decide, facts, detailQL, applyDetails, laneAt, placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
+  const api = { decide, facts, detailQL, applyDetails, dirLanes, applyWays, laneAt, placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

@@ -402,7 +402,17 @@
     s += `<rect y="${H - 40}" width="${W}" height="40" fill="url(#shade)"/>`;
     s += '</svg>';
     if (J && !uturn && (me.in > 1 || lanes.length)) s += laneBar(me.in, lanes, use, kind, turnSide);
+    if (J) s += laneInfo(me, exit, !(o.junction && o.junction.legs && o.junction.legs.length > 1), turnSide !== 'through');
     return s;
+  }
+  // 何車線の道か（左上の札）。地図データで確かめていない車線数は「推定」と書く
+  function laneInfo(me, exit, none, turning) {
+    if (none) return '<div class="laneinfo">車線のデータなし</div>';
+    const ok = g => g.checked || g.data, one = g => g.in === 0 || g.out === 0;
+    const row = (label, n, g) => `<div><span>${label}</span><b>${n}車線</b>${one(g) ? '<i>一方通行</i>' : ''}${ok(g) ? '' : '<i>推定</i>'}</div>`;
+    let s = row('手前', me.in, me);
+    if (exit) s += row(turning ? '曲がる先' : 'この先', exit.out, exit);
+    return `<div class="laneinfo">${s}</div>`;
   }
   // 案内の文と音声に使う「入る車線」
   function advice(o) {
