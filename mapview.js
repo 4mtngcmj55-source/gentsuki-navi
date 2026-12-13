@@ -28,6 +28,8 @@
 
   function create(container, opt = {}) {
     const ml = root.maplibregl;
+    // 地理院地図Vector は pmtiles:// の1つのファイルから地図を読む
+    if (root.pmtiles && !root.__pmtiles) { root.__pmtiles = new root.pmtiles.Protocol(); ml.addProtocol('pmtiles', root.__pmtiles.tile); }
     let key = STYLES[opt.style] ? opt.style : 'vector', token = 0, styleDone = false, markerHit = 0, popup = null, tileOk = 0, tileErr = 0;
     const m = new ml.Map({
       container, style: STYLES.std.style, center: [137.5, 36.2], zoom: 5, maxPitch: 60,
@@ -73,14 +75,14 @@
       m.once('style.load', () => { if (my !== token) return; styleDone = true; if (s.ja) try { japanese(); } catch { /* そのまま */ } addLines(); collapse(); });
       m.setStyle(s.url || s.style, { diff: false });
       setTimeout(fail, 12000);
-      setTimeout(() => { if (my === token && styleDone && !tileOk && tileErr) fail(true); }, 15000);   // 見た目は読めても地図の中身が1枚も来ない
+      setTimeout(() => { if (my === token && styleDone && !tileOk) fail(true); }, 10000);   // 見た目は読めても地図の中身が1枚も来ない
       api.failStyle = fail;
     }
     m.on('error', e => {
       if (e && (e.sourceId || e.tile)) { if (++tileErr >= 8 && !tileOk && styleDone && api.failStyle) api.failStyle(true); return; }
       if (!styleDone && api.failStyle) api.failStyle();   // 見た目の設定ファイルが読めない
     });
-    m.on('data', e => { if (e && e.tile) tileOk++; });
+    m.on('data', e => { if (e && e.tile && e.sourceId && !e.sourceId.startsWith('r-') && e.tile.state === 'loaded') tileOk++; });   // ルートの線は数えない
     m.on('click', e => {
       if (Date.now() - markerHit < 400) return;
       if (styleDone && m.getLayer('r-alt-hit')) {

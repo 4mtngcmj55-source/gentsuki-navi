@@ -5,7 +5,7 @@ const PAGES = { '/': 'index.html', '/app.js': 'app.js', '/logic.js': 'logic.js',
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const open = () => { if (!process.argv.includes('--no-open')) exec(`start "" "${HOME}"`); };
 http.createServer((req, res) => {
-  const p = req.url.split('?')[0], file = PAGES[p] || (/^\/(lib\/maplibre\/|icons\/)\w[\w.-]*$/.test(p) ? p.slice(1) : null);
+  const p = req.url.split('?')[0], file = PAGES[p] || (/^\/(lib\/maplibre\/|lib\/pmtiles\/|icons\/)\w[\w.-]*$/.test(p) ? p.slice(1) : null);
   const none = () => { res.writeHead(404); res.end(); };
   if (!file) return none();
   fs.readFile(path.join(__dirname, file), (e, data) => {
