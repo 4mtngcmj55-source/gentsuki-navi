@@ -26,4 +26,6 @@
 - 地図・住所検索: 国土地理院
 - 経路: © OpenStreetMap contributors（ODbL）、FOSSGIS の Valhalla
 - 場所検索の予備: Nominatim（OpenStreetMap）
+- お店・施設さがし: OpenStreetMap の Overpass API、入力中の候補と言葉さがし: Photon（komoot）
+- 設定でキーを入れたときだけ: Yahoo! ローカルサーチ、Google Places API (New)（キーは端末の localStorage にだけ保存。リポジトリには入れない）
 - 地図の表示: Leaflet（`lib/leaflet/LICENSE`）

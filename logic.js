@@ -244,6 +244,46 @@
     return '';
   }
 
-  const api = { placeQuery, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
+  // 打っている途中に出す種類の候補（「じ」→ジム など）
+  function suggestCats(q) {
+    const k = kana(q.normalize('NFKC').replace(/\s+/g, ''));
+    if (!k) return [];
+    return PLACES.filter(([words]) => words.some(w => kana(w).startsWith(k) || (k.length >= 2 && k.includes(kana(w))))).map(c => c[1]).slice(0, 4);
+  }
+  // 各サービスの答えを {name, at, kind, addr, extra} にそろえる
+  function fromPhoton(j) {
+    return ((j && j.features) || []).filter(f => !f.properties.countrycode || f.properties.countrycode === 'JP').map(f => {
+      const p = f.properties, c = f.geometry.coordinates;
+      return { name: p.name || [p.street, p.housenumber].filter(Boolean).join(' '), at: [c[1], c[0]], kind: '', addr: [p.state, p.city, p.district, p.locality, p.street].filter((v, i, a) => v && v !== p.name && a.indexOf(v) === i).join(''), src: 'photon' };
+    }).filter(h => h.name);
+  }
+  function fromYahoo(j) {
+    return ((j && j.Feature) || []).map(f => {
+      const [lon, lat] = String(f.Geometry && f.Geometry.Coordinates || '').split(',').map(Number), p = f.Property || {};
+      return { name: f.Name, at: [lat, lon], kind: (p.Genre && p.Genre[0] && p.Genre[0].Name) || '', addr: p.Address || '', src: 'yahoo' };
+    }).filter(h => h.name && isFinite(h.at[0]) && isFinite(h.at[1]));
+  }
+  function fromGoogle(j) {
+    return ((j && j.places) || []).map(p => {
+      const extra = [];
+      if (p.currentOpeningHours && p.currentOpeningHours.openNow != null) extra.push(p.currentOpeningHours.openNow ? '営業中' : '営業時間外');
+      if (p.rating) extra.push(`★${p.rating.toFixed(1)}${p.userRatingCount ? `(${p.userRatingCount})` : ''}`);
+      return { name: p.displayName && p.displayName.text, at: p.location && [p.location.latitude, p.location.longitude], kind: (p.primaryTypeDisplayName && p.primaryTypeDisplayName.text) || '', addr: (p.formattedAddress || '').replace(/^日本、?\s*(〒\d{3}-\d{4}\s*)?/, ''), extra: extra.join(' '), src: 'google' };
+    }).filter(h => h.name && h.at);
+  }
+  // 同じ場所か（名前が同じか片方を含み、近い）
+  const nameKey = s => kana(s || '').toLowerCase().replace(/[\s・･\-ー－()（）「」]/g, '').replace(/(店|支店)$/, '');
+  function sameSpot(a, b) {
+    const x = nameKey(a.name), y = nameKey(b.name);
+    if (!x || !y) return false;
+    const near = dist(a.at, b.at);
+    return (x === y && near < 300) || ((x.includes(y) || y.includes(x)) && Math.min(x.length, y.length) >= 3 && near < 120);
+  }
+  // 最近選んだ場所。新しいものを先に、同じ場所は1つに
+  function remember(list, h, max = 20) {
+    return [{ name: h.name, at: h.at, kind: h.kind || '', addr: h.addr || '' }, ...list.filter(x => !sameSpot(x, h))].slice(0, max);
+  }
+
+  const api = { placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

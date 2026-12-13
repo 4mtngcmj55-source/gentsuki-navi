@@ -76,4 +76,21 @@ assert.equal(G.poiKind({ leisure: 'fitness_centre' }), 'ジム');
 assert.equal(G.poiKind({ amenity: 'place_of_worship', religion: 'shinto' }), '神社');
 assert.equal(G.poiKind({ cuisine: 'ramen;gyoza', amenity: 'restaurant' }), 'ラーメン');
 assert.equal(G.poiKind({ shop: 'toys' }), '');
+
+// 入力中の候補・各サービスの答えのそろえ方・同じ場所のまとめ
+assert.deepEqual(G.suggestCats('じ'), ['ジム'], '1文字でも種類の候補');
+assert.deepEqual(G.suggestCats(''), []);
+const ph = G.fromPhoton({ features: [{ properties: { name: 'エニタイムフィットネス 渋谷店', countrycode: 'JP', city: '渋谷区', street: '道玄坂' }, geometry: { coordinates: [139.7, 35.66] } }, { properties: { name: 'Gym', countrycode: 'KR' }, geometry: { coordinates: [127, 37] } }] });
+assert.equal(ph.length, 1, '日本以外は外す'); assert.deepEqual(ph[0].at, [35.66, 139.7]); assert.equal(ph[0].addr, '渋谷区道玄坂');
+const yh = G.fromYahoo({ Feature: [{ Name: 'ゴールドジム', Geometry: { Coordinates: '139.70,35.69' }, Property: { Address: '東京都新宿区', Genre: [{ Name: 'フィットネスクラブ' }] } }, { Name: 'x', Geometry: { Coordinates: '' } }] });
+assert.equal(yh.length, 1); assert.deepEqual(yh[0].at, [35.69, 139.7]); assert.equal(yh[0].kind, 'フィットネスクラブ');
+const gg = G.fromGoogle({ places: [{ displayName: { text: 'ゴールドジム 新宿店' }, location: { latitude: 35.6902, longitude: 139.7001 }, formattedAddress: '日本、〒160-0022 東京都新宿区新宿3丁目', primaryTypeDisplayName: { text: 'ジム' }, currentOpeningHours: { openNow: true }, rating: 4.24, userRatingCount: 88 }] });
+assert.equal(gg[0].addr, '東京都新宿区新宿3丁目', '国名と郵便番号は外す'); assert.equal(gg[0].extra, '営業中 ★4.2(88)');
+assert.ok(G.fromGoogle({}).length === 0 && G.fromYahoo(null).length === 0 && G.fromPhoton(undefined).length === 0, '空の答えでも落ちない');
+assert.ok(G.sameSpot(gg[0], yh[0]), '「店」の有無やスペースが違っても同じ場所');
+assert.ok(!G.sameSpot(gg[0], { name: 'ゴールドジム 新宿店', at: [35.75, 139.7] }), '離れていれば別');
+assert.ok(!G.sameSpot({ name: 'ジム', at: [35, 139] }, { name: 'ジムキッズ', at: [35, 139] }), '短い名前の部分一致ではまとめない');
+let rec = G.remember([], gg[0]); rec = G.remember(rec, yh[0]); rec = G.remember(rec, ph[0]);
+assert.equal(rec.length, 2, '同じ場所は1つ'); assert.equal(rec[0].name, 'エニタイムフィットネス 渋谷店', '新しいものが先');
+assert.equal(Array.from({ length: 30 }, (_, i) => ({ name: '店' + i + 'ばん', at: [35 + i / 10, 139] })).reduce((l, h) => G.remember(l, h), []).length, 20, '20件まで');
 console.log('全部OK');
