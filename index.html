@@ -115,7 +115,7 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 .warn{background:var(--amberbg);border-radius:12px;padding:10px 12px;font-weight:700;color:#5c3d00}
 /* 地図の印 */
 .pin{border-radius:50%;display:grid;place-items:center;font-weight:700;border:2.5px solid #fff;box-shadow:0 2px 6px #0007;background:#5a6679;color:#fff;font-size:13px}
-.pin.small{background:var(--orange)}.pin.two{background:var(--blue)}.pin.check,.pin.uturn{background:var(--amber);color:#1c1600}.pin.ban{background:var(--red)}.pin.me{background:var(--green)}.pin.goal{background:var(--navy)}
+.pin.small{background:var(--orange)}.pin.two{background:var(--blue)}.pin.check,.pin.uturn{background:var(--amber);color:#1c1600}.pin.ban{background:var(--red)}.pin.me{background:var(--green)}.pin.goal{background:var(--navy)}.pin.found{background:#7b3fe4;font-size:12px}
 .tag{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px #0007;background:var(--orange);color:#fff}
 .tag.two{background:var(--blue)}.tag.check,.tag.uturn{background:var(--amber);color:#1c1600}
 #update{position:fixed;z-index:1000;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--navy);color:#fff;border:0;border-radius:99px;box-shadow:0 6px 20px #0006;font-weight:700;padding:8px 18px}
@@ -133,10 +133,10 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 <span class="link"></span><div class="row"><input type="text" id="from" placeholder="住所・場所の名前" autocomplete="off"><button id="gps" class="sub" title="現在地を使う">現在地</button><button id="findfrom">探す</button></div>
 <span class="link"></span><span style="height:8px"></span>
 <span class="dot g"></span><label for="to">目的地</label>
-<span></span><div class="row"><input type="text" id="to" placeholder="地図に見えている範囲で探します" autocomplete="off"><button id="find" class="sub">探す</button></div>
+<span></span><div class="row"><input type="text" id="to" placeholder="店・施設・住所（例: ジム、コンビニ）" autocomplete="off"><button id="find" class="sub">探す</button></div>
 </div>
 <div id="results"></div>
-<p class="hint">地図を押しても、出発・目的地・通らない道を決められます。</p>
+<p class="hint">「ジム」「コンビニ」「駐輪場」のような種類でも、店の名前や住所でも、地図に見えている範囲で探します。地図を押しても決められます。</p>
 <label class="opt"><span>二段階右折が少ない道を優先</span><input type="checkbox" id="avoid" checked></label>
 <button class="main wide" id="go">ルートを出す</button>
 <div id="msg" role="status"></div>
@@ -155,7 +155,7 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 <li>車線や信号の登録が古い・足りない場所があります。違っていたら一覧のボタンで直せます。次から反映します。</li>
 <li>自動車専用の道と、原付通行禁止が登録された道は避けます。登録されていない禁止や、時間帯だけの禁止は避けられないことがあります。</li>
 <li>対象は原付一種（50cc以下と新基準原付）です。原付二種は二段階右折をしません。</li>
-<li>送り先: 経路は FOSSGIS（ドイツ）、場所さがしと地図は国土地理院、見つからないときの検索は OpenStreetMap、天気は Open-Meteo（スイス。位置は約1km単位に丸める）。通らない道と直した判定は、この端末の中だけに保存します。</li></ul></details>
+<li>送り先: 経路は FOSSGIS（ドイツ）、場所さがしと地図は国土地理院、お店や施設さがしは OpenStreetMap の Overpass（ドイツ）、見つからないときの検索は OpenStreetMap、天気は Open-Meteo（スイス。位置は約1km単位に丸める）。通らない道と直した判定は、この端末の中だけに保存します。</li></ul></details>
 </main>
 <div id="map"></div>
 <section id="drive" hidden>
@@ -165,8 +165,8 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 </section>
 <button id="update" hidden>新しい版があります。押すと更新</button>
 <dialog id="consent"><div class="top"><h1><img class="logo" src="icons/icon-192.png" alt="">はじめに</h1></div>
-<div class="in"><p>経路・場所・天気を調べるため、出発地・目的地・現在地・検索した言葉を外部の地図と天気のサービスに送ります。</p>
+<div class="in"><p>経路・場所・天気を調べるため、出発地・目的地・現在地・検索した言葉と見ている地図の範囲を、外部の地図と天気のサービスに送ります。</p>
 <p class="warn">走行中は操作せず、標識と信号を優先してください。</p>
 <div class="row"><button class="main" id="agree">使う</button><button id="deny">使わない</button></div></div></dialog>
-<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=7"></script><script src="scene.js?v=7"></script><script src="app.js?v=7"></script>
+<script src="lib/leaflet/leaflet.min.js"></script><!-- 直したら v= の数字を変える（ホーム画面のアプリもこの数字で新しい版に気づく） --><script src="logic.js?v=8"></script><script src="scene.js?v=8"></script><script src="app.js?v=8"></script>
 </body></html>

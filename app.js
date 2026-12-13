@@ -38,45 +38,76 @@ function explain(e) {
 
 // ---- 場所さがし ----
 const norm = s => s.normalize('NFKC').replace(/\s/g, '');
-async function search(q) {
-  // 地図に見えている範囲の中だけを探す
-  const key = norm(q), c = map.getCenter(), here = [c.lat, c.lng], box = map.getBounds(), inView = h => box.contains(h.at);
-  let hits = [];
+// お店や施設は OpenStreetMap のデータを Overpass で探す（地図に見えている範囲。広すぎるときは中心のまわり）
+async function overpass(ql) {
+  const c = new AbortController(), timer = setTimeout(() => c.abort(), 25000);
   try {
-    hits = (await call('https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q)))
-      .map(x => ({ name: x.properties.title, at: [x.geometry.coordinates[1], x.geometry.coordinates[0]] })).filter(inView);
-  } catch { /* 次のサービスで探す */ }
-  let good = hits.filter(h => norm(h.name).includes(key));
-  if (!good.length) {
+    const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(ql), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: c.signal });
+    if (!r.ok) throw new Error('overpass');
+    return (await r.json()).elements || [];
+  } finally { clearTimeout(timer); }
+}
+const addrOf = t => t['addr:full'] || [t['addr:city'], t['addr:quarter'], t['addr:neighbourhood'], t['addr:block_number']].filter(Boolean).join('');
+async function search(q) {
+  const key = norm(q), c = map.getCenter(), here = [c.lat, c.lng], pq = G.placeQuery(q);
+  let box = map.getBounds(), narrowed = false;
+  if (box.getNorth() - box.getSouth() > .4 || box.getEast() - box.getWest() > .5) {   // 広すぎると時間がかかるので、中心のまわり約40km四方にする
+    box = L.latLngBounds([c.lat - .2, c.lng - .25], [c.lat + .2, c.lng + .25]); narrowed = true;
+  }
+  const inView = h => box.contains(h.at), base = from || here, nameRe = pq.name ? new RegExp(pq.name, 'i') : null;
+  const ql = G.overpassQL(pq, [box.getSouth(), box.getWest(), box.getNorth(), box.getEast()]);
+  const [pois, places] = await Promise.all([
+    ql ? overpass(ql).catch(() => null) : Promise.resolve([]),
+    call('https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q))
+      .then(r => r.map(x => ({ name: x.properties.title, at: [x.geometry.coordinates[1], x.geometry.coordinates[0]], kind: '住所・地名' })).filter(h => inView(h) && norm(h.name).includes(key)))
+      .catch(() => null)
+  ]);
+  let list = [];
+  for (const el of pois || []) {
+    const t = el.tags || {}, name = t['name:ja'] || t.name, at = el.lat != null ? [el.lat, el.lon] : el.center && [el.center.lat, el.center.lon];
+    if (!name || !at) continue;
+    const hit = !!nameRe && [t.name, t['name:ja'], t.brand].some(v => v && nameRe.test(v));
+    const kind = G.poiKind(t), isCat = pq.cats.some(x => x[1] === kind);
+    // ぴったりの名前 → （種類で探したときは）その種類の店 → 名前に言葉が入っている店 の順
+    list.push({ name, at, kind, addr: addrOf(t), rank: norm(name) === key ? 0 : pq.cats.length ? (isCat ? 1 : 2) : hit ? 1 : 2 });
+  }
+  for (const h of places || []) list.push({ ...h, rank: pq.cats.length ? 3 : 1.5 });   // 種類で探したときは住所は後ろ
+  if (!list.length) {   // どちらにもなければ、OpenStreetMap の言葉さがし
     try {
       const vb = [box.getWest(), box.getNorth(), box.getEast(), box.getSouth()].map(v => v.toFixed(5)).join(',');
-      good = (await call('https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&accept-language=ja&limit=6&bounded=1&viewbox=' + vb + '&q=' + encodeURIComponent(q)))
-        .map(x => ({ name: x.display_name, at: [+x.lat, +x.lon] })).filter(inView);
-    } catch (e) { if (!hits.length) throw e; }
+      list = (await call('https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&accept-language=ja&limit=10&bounded=1&viewbox=' + vb + '&q=' + encodeURIComponent(q)))
+        .map(x => ({ name: x.name || x.display_name.split(',')[0], addr: x.display_name.split(',').slice(1, 3).join(''), at: [+x.lat, +x.lon], rank: 2 })).filter(inView);
+    } catch (e) { if (pois === null && places === null) throw e; }
   }
-  // ぴったり同じ名前を先に、あとは近い順。同じ名前で近いもの（駅の出入口など）は1つにまとめる
-  const base = from || here, all = (good.length ? good : hits).map(h => ({ ...h, d: G.dist(base, h.at), same: norm(h.name) === key }));
-  all.sort((a, b) => b.same - a.same || a.d - b.d);
-  return all.filter((h, i) => !all.slice(0, i).some(x => x.name === h.name && G.dist(x.at, h.at) < 400)).slice(0, 6);
+  // 名前が当たったものを先に、あとは近い順。同じ名前で近いもの（駅の出入口など）は1つにまとめる
+  list = list.map(h => ({ ...h, d: G.dist(base, h.at) })).sort((a, b) => a.rank - b.rank || a.d - b.d);
+  list = list.filter((h, i) => !list.slice(0, i).some(x => x.name === h.name && G.dist(x.at, h.at) < 150));
+  return { list: list.slice(0, 15), narrowed, kind: pq.cats.map(x => x[1]).join('・') };
 }
+let found = null;   // 見つかった場所の地図の印
+function clearFound() { if (found) { found.remove(); found = null; } }
 async function find(which) {
   const q = $(which).value.trim(); if (!q) return;
-  msg('探しています…'); $('results').replaceChildren();
+  msg('探しています…'); $('results').replaceChildren(); clearFound();
   try {
-    const list = await search(q);
+    const { list, narrowed, kind } = await search(q);
     if ($(which).value.trim() !== q) return;
-    msg(list.length ? (which === 'to' ? '目的地' : '出発地') + 'を選んでください' : '地図に見えている範囲には見つかりませんでした。地図を縮小か移動して、もう一度探してください。', !list.length);
-    for (const h of list) {
-      const b = el('button', h.name);
-      b.append(el('small', `${from ? '出発地' : '地図の中心'}から直線で約${(h.d / 1000).toFixed(1)}km`));
-      b.onclick = () => { setPlace(which, h.at, h.name); map.setView(h.at, 15); };
-      $('results').append(b);
-    }
+    if (!list.length) return msg((narrowed ? '地図の中心のまわりに' : '地図に見えている範囲に') + 'は見つかりませんでした。地図を動かすか、別の言葉で探してください。', true);
+    msg(`${kind ? kind + 'が' : ''}${list.length}件見つかりました。${which === 'to' ? '目的地' : '出発地'}を選んでください${narrowed ? '（地図が広いので中心のまわりを探しました）' : ''}`);
+    found = L.layerGroup().addTo(map);
+    const pick = h => { clearFound(); setPlace(which, h.at, h.name); map.setView(h.at, 16); };
+    list.forEach((h, i) => {
+      const b = el('button', `${i + 1}. ${h.name}`);
+      b.append(el('small', [h.kind, h.addr, `${from ? '出発地' : '地図の中心'}から約${(h.d / 1000).toFixed(1)}km`].filter(Boolean).join('・')));
+      b.onclick = () => pick(h); $('results').append(b);
+      L.marker(h.at, { icon: icon('found', i + 1, 24), title: h.name }).on('click', () => pick(h)).addTo(found);
+    });
+    if (list.length > 1) map.fitBounds(L.latLngBounds(list.map(h => h.at)), { padding: [30, 30], maxZoom: 16 });
   } catch { msg('場所を探すサービスにつながりませんでした。地図を押して決められます。', true); }
 }
 function setPlace(which, at, name) {
   if (which === 'from') { from = at; updateWeather(at); } else to = at;
-  $(which).value = name; $('results').replaceChildren(); msg(''); clearRoutes(); drawPins();
+  $(which).value = name; $('results').replaceChildren(); clearFound(); msg(''); clearRoutes(); drawPins();
 }
 function useGps() {
   if (!navigator.geolocation) return msg('この端末では現在地が使えません。地図を押して決めてください。', true);
@@ -330,9 +361,9 @@ function boot() {
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) keepScreenOn(); });
 }
-if (store.get('agreed', 0) === 2) boot();   // 送り先が増えたら数字を上げて、もう一度確認する
+if (store.get('agreed', 0) === 3) boot();   // 送り先が増えたら数字を上げて、もう一度確認する
 else {
   $('consent').showModal(); $('consent').oncancel = e => e.preventDefault();
-  $('agree').onclick = () => { store.set('agreed', 2); $('consent').close(); boot(); };
+  $('agree').onclick = () => { store.set('agreed', 3); $('consent').close(); boot(); };
   $('deny').onclick = () => document.body.replaceChildren(el('p', '外部には何も送っていません。使うときは、このページを開き直してください。'));
 }

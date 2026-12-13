@@ -60,4 +60,20 @@ assert.deepEqual(G.turnLanes([{ directions: 2 }]), [], '1車線だけなら使�
 assert.equal(G.limitAt({ limits: [{ a: 0, b: 100, v: 20 }] }, 50), 20);
 assert.equal(G.limitAt({ limits: [{ a: 0, b: 100, v: 20 }] }, 150), null);
 assert(S.draw({ angle: 90, kind: 'small', dist: 50, name: '<学園>&通り', junction: G.junction([ed({ lane_count: 2, traversability: 'both', end_heading: 0 }), { begin_heading: 90, lane_count: 1, traversability: 'both' }], 5, tl) }).includes('&lt;学園&gt;&amp;通り'), '道の名前は文字として安全に入れる');
+// 場所さがし
+const pq = G.placeQuery('近くのジム');
+assert.deepEqual(pq.cats.map(c => c[1]), ['ジム'], '「近くの」をはずして種類を読む');
+assert.equal(G.placeQuery('じむ').cats[0][1], 'ジム', 'ひらがなでもよい');
+assert.match('ジムキッズ', new RegExp(G.placeQuery('じむ').name), 'ひらがなで入れてもカタカナの名前に当たる');
+assert.equal(G.placeQuery('ファミマ').name, 'ファミリーマート');
+assert.equal(G.placeQuery('駐輪場').cats[0][1], 'バイク・自転車の駐輪場');
+assert.equal(G.placeQuery('東京駅').cats[0][1], '駅');
+assert.equal(G.placeQuery('a"b').name, 'a\\"b', '問い合わせの文字をこわさない');
+const ql = G.overpassQL(pq, [35.4, 133, 35.5, 133.1]);
+assert(ql.includes('nwr["leisure"="fitness_centre"]["name"](35.40000,133.00000,35.50000,133.10000);') && ql.includes('nwr["name"~"ジム",i]'));
+assert.equal(G.overpassQL(G.placeQuery('x'), [0, 0, 1, 1]), '', '1文字で種類もなければ送らない');
+assert.equal(G.poiKind({ leisure: 'fitness_centre' }), 'ジム');
+assert.equal(G.poiKind({ amenity: 'place_of_worship', religion: 'shinto' }), '神社');
+assert.equal(G.poiKind({ cuisine: 'ramen;gyoza', amenity: 'restaurant' }), 'ラーメン');
+assert.equal(G.poiKind({ shop: 'toys' }), '');
 console.log('全部OK');

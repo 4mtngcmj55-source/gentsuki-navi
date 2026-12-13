@@ -167,6 +167,83 @@
     if (t.kind === 'uturn') return d + 'ユーターンの案内です。できる場所か標識を確認してください。';
     return d + label(t).replace('ふつうの', '') + 'です。';
   }
-  const api = { decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
+  // ---- 場所さがし（お店や施設の種類） ----
+  // 言葉 → OpenStreetMap のタグ。[言葉の候補, 表示名, タグの条件...]。条件は Overpass の書き方
+  const PLACES = [
+    [['ジム', 'フィットネス', 'トレーニング', '筋トレ'], 'ジム', '["leisure"="fitness_centre"]', '["leisure"="sports_centre"]', '["sport"="fitness"]'],
+    [['コンビニ'], 'コンビニ', '["shop"="convenience"]'],
+    [['スーパー', '食料品'], 'スーパー', '["shop"="supermarket"]'],
+    [['ガソリン', 'ガソスタ', '給油', 'スタンド'], 'ガソリンスタンド', '["amenity"="fuel"]'],
+    [['駐輪', 'バイク置', 'バイク駐車', '原付置', 'バイクパーキング'], 'バイク・自転車の駐輪場', '["amenity"="motorcycle_parking"]', '["amenity"="bicycle_parking"]'],
+    [['駐車場', 'パーキング'], '駐車場', '["amenity"="parking"]'],
+    [['カフェ', '喫茶', 'コーヒー'], 'カフェ', '["amenity"="cafe"]'],
+    [['ラーメン', 'らーめん'], 'ラーメン', '["cuisine"~"ramen"]'],
+    [['うどん'], 'うどん', '["cuisine"~"udon"]'],
+    [['そば', '蕎麦'], 'そば', '["cuisine"~"soba"]'],
+    [['寿司', 'すし', '鮨'], '寿司', '["cuisine"~"sushi"]'],
+    [['焼肉', '焼き肉'], '焼肉', '["cuisine"~"bbq|yakiniku"]'],
+    [['カレー'], 'カレー', '["cuisine"~"curry"]'],
+    [['牛丼', '丼'], '丼もの', '["cuisine"~"beef_bowl|donburi"]'],
+    [['ハンバーガー', 'バーガー', 'ファストフード'], 'ファストフード', '["amenity"="fast_food"]'],
+    [['居酒屋', '飲み屋', 'バー'], '居酒屋・バー', '["amenity"~"^(pub|bar)$"]', '["cuisine"~"izakaya"]'],
+    [['レストラン', 'ご飯', 'ごはん', '食事', '飲食', 'ランチ', 'ディナー', '定食'], '飲食店', '["amenity"~"^(restaurant|fast_food|food_court)$"]'],
+    [['病院', 'クリニック', '医院', '内科', '外科'], '病院', '["amenity"~"^(hospital|clinic|doctors)$"]'],
+    [['歯医者', '歯科'], '歯医者', '["amenity"="dentist"]'],
+    [['薬局', 'ドラッグ', '薬'], '薬局・ドラッグストア', '["amenity"="pharmacy"]', '["shop"="chemist"]'],
+    [['トイレ'], 'トイレ', '["amenity"="toilets"]'],
+    [['銀行'], '銀行', '["amenity"="bank"]'],
+    [['ATM', 'ａｔｍ', 'エーティーエム'], 'ATM', '["amenity"="atm"]', '["atm"="yes"]'],
+    [['郵便', 'ポスト'], '郵便局', '["amenity"="post_office"]'],
+    [['コインランドリー', 'ランドリー'], 'コインランドリー', '["shop"~"^(laundry|dry_cleaning)$"]'],
+    [['本屋', '書店'], '本屋', '["shop"="books"]'],
+    [['100均', '百均', '100円'], '100円ショップ', '["shop"="variety_store"]'],
+    [['ホームセンター'], 'ホームセンター', '["shop"~"^(doityourself|hardware)$"]'],
+    [['家電'], '家電', '["shop"="electronics"]'],
+    [['服', '洋服', 'アパレル'], '服', '["shop"="clothes"]'],
+    [['美容院', '美容室', '床屋', '理容', 'ヘアサロン'], '美容院・床屋', '["shop"="hairdresser"]'],
+    [['温泉', '銭湯', 'スパ', 'サウナ'], '温泉・銭湯', '["amenity"="public_bath"]', '["leisure"="sauna"]'],
+    [['公園'], '公園', '["leisure"="park"]'],
+    [['図書館'], '図書館', '["amenity"="library"]'],
+    [['大学'], '大学', '["amenity"="university"]'],
+    [['学校', '小学校', '中学', '高校'], '学校', '["amenity"~"^(school|college)$"]'],
+    [['駅'], '駅', '["railway"="station"]'],
+    [['ホテル', '宿', '旅館'], 'ホテル・宿', '["tourism"~"^(hotel|guest_house|motel|hostel)$"]'],
+    [['カラオケ'], 'カラオケ', '["amenity"="karaoke_box"]'],
+    [['映画'], '映画館', '["amenity"="cinema"]'],
+    [['バイク屋', 'バイクショップ', 'バイク用品'], 'バイク屋', '["shop"="motorcycle"]'],
+    [['自転車屋', 'サイクルショップ'], '自転車屋', '["shop"="bicycle"]'],
+    [['洗車'], '洗車場', '["amenity"="car_wash"]'],
+    [['役所', '役場', '市役所'], '役所', '["amenity"="townhall"]'],
+    [['警察', '交番'], '警察・交番', '["amenity"="police"]'],
+    [['神社'], '神社', '["amenity"="place_of_worship"]["religion"="shinto"]'],
+    [['寺'], 'お寺', '["amenity"="place_of_worship"]["religion"="buddhist"]'],
+    [['ショッピング', 'モール', 'デパート', '百貨店'], 'ショッピング', '["shop"~"^(mall|department_store)$"]']
+  ];
+  // よく使う呼び方 → 地図に入っている名前
+  const NICK = { 'ファミマ': 'ファミリーマート', 'セブン': 'セブン.?イレブン', 'マック': 'マクドナルド', 'マクド': 'マクドナルド', 'スタバ': 'スターバックス', 'ドンキ': 'ドン.?キホーテ', 'ミスド': 'ミスタードーナツ', 'ケンタ': 'ケンタッキー', 'サイゼ': 'サイゼリヤ', 'エニタイム': 'エニタイム', 'ユニクロ': 'ユニクロ', 'コメダ': 'コメダ' };
+  const kana = t => t.normalize('NFKC').replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60));   // ひらがな→カタカナ
+  // 検索の言葉を読み解く。cats: 当てはまる種類、name: 名前で探すときの言葉（正規表現）
+  function placeQuery(q) {
+    const t = q.normalize('NFKC').replace(/\s+/g, '').replace(/^(近く|近所|周辺|付近|この辺|このあたり)の?/, '').replace(/(の?(近く|周辺|付近)|を探す|どこ|ある)$/, '');
+    const k = kana(t), cats = PLACES.filter(([words]) => words.some(w => k.includes(kana(w)) || (k.length >= 2 && kana(w).startsWith(k))));
+    const nick = Object.keys(NICK).find(n => k.startsWith(kana(n)));
+    const escape = x => x.replace(/[.*+?^${}()|[\]\\"]/g, '\\$&');
+    return { text: t, cats, name: nick ? NICK[nick] : t.length >= 2 ? (k === t ? escape(t) : escape(t) + '|' + escape(k)) : '' };   // ひらがなで入れてもカタカナの名前に当たる
+  }
+  // Overpass に送る問い合わせ。box: [南, 西, 北, 東]
+  function overpassQL(pq, box) {
+    const b = box.map(v => v.toFixed(5)).join(','), parts = [];
+    for (const c of pq.cats) for (const f of c.slice(2)) parts.push(`nwr${f}["name"](${b});`);
+    if (pq.name) for (const key of ['name', 'name:ja', 'brand']) parts.push(`nwr["${key}"~"${pq.name}",i](${b});`);
+    return parts.length ? `[out:json][timeout:20];(${parts.join('')});out center tags 120;` : '';
+  }
+  // 見つかった場所の種類を日本語で
+  function poiKind(tags) {
+    for (const [, label, ...fs] of PLACES)
+      if (fs.some(f => [...f.matchAll(/\["([^"]+)"(=|~)"([^"]+)"\]/g)].every(([, k, op, v]) => tags[k] != null && (op === '=' ? tags[k] === v : new RegExp(v).test(tags[k]))))) return label;
+    return '';
+  }
+
+  const api = { placeQuery, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);
