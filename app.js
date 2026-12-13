@@ -10,8 +10,8 @@ let from = null, to = null, routes = [], cur = null, map, layer, pins, meMark = 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const msg = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
-const tag = (cls, t) => L.divIcon({ className: '', html: `<div class="tag ${cls}">${t}</div>`, iconSize: [0, 0] });
-const icon = (cls, t, s = 26) => L.divIcon({ className: '', html: `<div class="pin ${cls}" style="width:${s}px;height:${s}px">${t}</div>`, iconSize: [s, s] });
+const tag = (cls, t) => `<div class="tag ${cls}">${t}</div>`;
+const icon = (cls, t, s = 26) => `<div class="pin ${cls}" style="width:${s}px;height:${s}px">${t}</div>`;
 
 // ---- 外部サービス（利用ルールに合わせて1秒に1回まで） ----
 let gate = Promise.resolve();
@@ -75,12 +75,12 @@ const google = (key, q, box) => getJson('https://places.googleapis.com/v1/places
 }).then(G.fromGoogle);
 const addrOf = t => t['addr:full'] || [t['addr:city'], t['addr:quarter'], t['addr:neighbourhood'], t['addr:block_number']].filter(Boolean).join('');
 function searchBox() {   // 地図に見えている範囲。広すぎると時間がかかるので、中心のまわり約40km四方にする
-  const c = map.getCenter(), box = map.getBounds();
-  if (box.getNorth() - box.getSouth() > .4 || box.getEast() - box.getWest() > .5) return { box: L.latLngBounds([c.lat - .2, c.lng - .25], [c.lat + .2, c.lng + .25]), narrowed: true };
+  const [la, lo] = map.center(), box = map.bounds();
+  if (box.getNorth() - box.getSouth() > .4 || box.getEast() - box.getWest() > .5) return { box: map.box(la - .2, lo - .25, la + .2, lo + .25), narrowed: true };
   return { box, narrowed: false };
 }
 async function search(q) {
-  const key = norm(q), c = map.getCenter(), here = [c.lat, c.lng], pq = G.placeQuery(q), { box, narrowed } = searchBox();
+  const key = norm(q), here = map.center(), pq = G.placeQuery(q), { box, narrowed } = searchBox();
   const inView = h => box.contains(h.at), base = from || here, nameRe = pq.name ? new RegExp(pq.name, 'i') : null;
   const ql = G.overpassQL(pq, [box.getSouth(), box.getWest(), box.getNorth(), box.getEast()]);
   const gkey = store.get('gkey', ''), ykey = store.get('ykey', ''), word = pq.text || q;
@@ -124,9 +124,9 @@ async function search(q) {
   return { list: out.slice(0, 20), narrowed, kind: pq.cats.map(x => x[1]).join('・') };
 }
 let found = null;   // 見つかった場所の地図の印
-function clearFound() { if (found) { found.remove(); found = null; } }
+function clearFound() { if (found) { found.clear(); found = null; } }
 // 選んだ場所は「最近選んだ場所」に入れる（この端末の中だけ）
-function choosePlace(which, h) { store.set('recent', G.remember(store.get('recent', []), h)); setPlace(which, h.at, h.name); map.setView(h.at, 16); }
+function choosePlace(which, h) { store.set('recent', G.remember(store.get('recent', []), h)); setPlace(which, h.at, h.name); map.view(h.at, 15); }
 async function find(which) {
   const q = $(which).value.trim(); if (!q) return;
   hideSug(); msg('探しています…'); $('results').replaceChildren(); clearFound();
@@ -135,16 +135,16 @@ async function find(which) {
     if ($(which).value.trim() !== q) return;
     if (!list.length) return msg((narrowed ? '地図の中心のまわりに' : '地図に見えている範囲に') + 'は見つかりませんでした。地図を動かすか、別の言葉で探してください。', true);
     msg(`${kind ? kind + 'が' : ''}${list.length}件見つかりました。${which === 'to' ? '目的地' : '出発地'}を選んでください${narrowed ? '（地図が広いので中心のまわりを探しました）' : ''}`);
-    found = L.layerGroup().addTo(map);
+    found = map.group();
     const pick = h => { clearFound(); choosePlace(which, h); };
     list.forEach((h, i) => {
       const b = el('button', `${i + 1}. ${h.name}`);
       if (h.extra) b.append(el('em', h.extra, /営業中/.test(h.extra) ? 'open' : ''));
       b.append(el('small', [h.kind, h.addr, `${from ? '出発地' : '地図の中心'}から約${(h.d / 1000).toFixed(1)}km`].filter(Boolean).join('・')));
       b.onclick = () => pick(h); $('results').append(b);
-      L.marker(h.at, { icon: icon('found', i + 1, 24), title: h.name }).on('click', () => pick(h)).addTo(found);
+      found.add(h.at, icon('found', i + 1, 24), { title: h.name, onClick: () => pick(h) });
     });
-    if (list.length > 1) map.fitBounds(L.latLngBounds(list.map(h => h.at)), { padding: [30, 30], maxZoom: 16 });
+    if (list.length > 1) map.fit(list.map(h => h.at), 15);
   } catch { msg('場所を探すサービスにつながりませんでした。地図を押して決められます。', true); }
 }
 // ---- 打っている途中の候補 ----
@@ -192,7 +192,7 @@ function useGps() {
   msg('現在地を調べています…');
   navigator.geolocation.getCurrentPosition(p => {
     const at = [p.coords.latitude, p.coords.longitude];
-    setPlace('from', at, '現在地'); map.setView(at, 15);
+    setPlace('from', at, '現在地'); map.view(at, 14);
     if (p.coords.accuracy > 200) msg(`現在地に約${Math.round(p.coords.accuracy)}mのずれがありそうです。違うときは地図を押して直してください。`);
   }, () => msg('現在地が取れませんでした。位置情報の許可を確認するか、地図を押して決めてください。', true), { enableHighAccuracy: true, timeout: 15000 });
 }
@@ -214,7 +214,7 @@ async function fetchRoutes(a, b, alternates) {
   return out;
 }
 function clearRoutes() {
-  routes = []; cur = null; $('routes').replaceChildren(); $('turns').replaceChildren(); $('startrow').hidden = true; layer.clearLayers();
+  routes = []; cur = null; $('routes').replaceChildren(); $('turns').replaceChildren(); $('startrow').hidden = true; map.routes(null); layer.clear();
 }
 async function plan() {
   if (busy) return;
@@ -255,11 +255,10 @@ function choose(r, keepView) {
   drawRoute(keepView); drawTurns();
 }
 function drawRoute(keepView) {
-  layer.clearLayers();
-  for (const x of routes) if (x !== cur) L.polyline(x.shape, { color: '#8794a8', weight: 5, opacity: .7 }).on('click', e => { L.DomEvent.stop(e); if (!nav) choose(x); }).addTo(layer);
-  const line = L.polyline(cur.shape, { color: '#0b4ea2', weight: 7, opacity: .85, interactive: false }).addTo(layer);
-  for (const t of cur.turns) if (t.kind) L.marker(t.at, { icon: tag(t.kind, { two: '二段階', check: '要確認', uturn: 'Uターン', small: '右折' }[t.kind]), title: G.label(t) }).addTo(layer);
-  if (!keepView) map.fitBounds(line.getBounds(), { padding: [30, 30] });
+  layer.clear();
+  map.routes(cur.shape, routes.filter(x => x !== cur).map(x => ({ shape: x.shape, route: x })));   // 灰色の線を押すとそのルートにする
+  for (const t of cur.turns) if (t.kind) layer.add(t.at, tag(t.kind, { two: '二段階', check: '要確認', uturn: 'Uターン', small: '右折' }[t.kind]), { title: G.label(t) });
+  if (!keepView) map.fit(cur.shape, 16);
 }
 function setFix(t, kind) {
   fixes = fixes.filter(x => !G.applyFix(t, [x]).fixed);
@@ -272,7 +271,7 @@ function drawTurns() {
     if (!G.label(t)) continue;
     const end = t.type >= 4 && t.type <= 6, li = el('li', null, t.kind || ''), body = el('div', null, 'body');
     const h = el('button', G.label(t), 'head');
-    h.onclick = () => map.setView(t.at, 18);
+    h.onclick = () => map.view(t.at, 17);
     li.append(el('span', t.type <= 3 ? '出' : end ? '着' : G.ARROW[t.type] || '●', 'ico'), body);
     body.append(h, el('div', [`${(t.pos / 1000).toFixed(1)}km`, t.name, t.stop && '一時停止あり'].filter(Boolean).join('・'), 'meta'));
     if (t.why) body.append(el('div', t.why, 'why'));
@@ -290,33 +289,33 @@ function drawTurns() {
   }
 }
 function drawPins() {
-  pins.clearLayers();
-  if (from) L.marker(from, { icon: icon('me', '出', 30) }).addTo(pins);
-  if (to) L.marker(to, { icon: icon('goal', '着', 30) }).addTo(pins);
+  pins.clear();
+  if (from) pins.add(from, icon('me', '出', 30));
+  if (to) pins.add(to, icon('goal', '着', 30));
   $('bann').textContent = bans.length; $('bans').replaceChildren();
   if (!bans.length) $('bans').append(el('p', '地図で道を押して「この道は通らない」を選ぶと、ここに入ります。'));
   bans.forEach((b, i) => {
-    L.marker(b.at, { icon: icon('ban', '×'), title: '通らない道' }).addTo(pins);
+    pins.add(b.at, icon('ban', '×'), { title: '通らない道' });
     const r = el('div', null, 'row'), g = el('button', `通らない道 ${i + 1}`), d = el('button', '取り消す');
-    r.style.marginTop = '6px'; g.style.flex = 1; g.onclick = () => map.setView(b.at, 18);
+    r.style.marginTop = '6px'; g.style.flex = 1; g.onclick = () => map.view(b.at, 17);
     d.onclick = () => { bans.splice(i, 1); store.set('bans', bans); clearRoutes(); drawPins(); };
     r.append(g, d); $('bans').append(r);
   });
 }
 function addBan(at) {
-  if (map.getZoom() < 16) { map.setView(at, 17); return msg('道をまちがえないよう地図を拡大しました。もう一度、道の上を押してください。'); }
+  if (map.zoom() < 15) { map.view(at, 16); return msg('道をまちがえないよう地図を拡大しました。もう一度、道の上を押してください。'); }
   if (bans.length >= 50) return msg('通らない道は50か所までです。', true);
   bans.push({ at }); store.set('bans', bans); clearRoutes(); drawPins(); msg('通らない道に入れました。');
   if (from && to) plan();
 }
-function mapMenu(e) {
+function mapMenu(at) {
   if (nav) return;
-  const at = [e.latlng.lat, e.latlng.lng], box = el('div', null, 'menu');
+  const box = el('div', null, 'menu');
   const add = (t, f) => { const b = el('button', t); b.onclick = () => { map.closePopup(); f(); }; box.append(b); };
   add('ここから出発', () => setPlace('from', at, '地図で選んだ場所'));
   add('ここへ行く', () => setPlace('to', at, '地図で選んだ場所'));
   add('この道は通らない', () => addBan(at));
-  L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
+  map.popup(at, box);
 }
 
 // ---- 案内 ----
@@ -334,26 +333,17 @@ async function keepScreenOn() {
   const n = nav; if (!n || !navigator.wakeLock) return;
   try { const l = await navigator.wakeLock.request('screen'); if (nav === n) n.lock = l; else l.release(); } catch { /* 使えない端末 */ }
 }
-// ---- 案内中の地図: 進む向きを上にする（地図を CSS で回す。回したときに角が欠けないよう、地図を対角線の大きさにする） ----
-let hup = store.get('hup', true), rot = 0, hu = 0;   // rot: 地図の回転、hu: 進む向き（どちらも 0〜360 に丸めず、なめらかに回す）
-const turnTo = (from, to) => from + (((to - from) % 360 + 540) % 360 - 180);
-const meIcon = () => L.divIcon({ className: '', iconSize: [36, 36], html: '<div class="me-nav"><svg viewBox="0 0 36 36" width="36" height="36"><circle cx="18" cy="18" r="16" fill="#fff"/><path d="M18 5L28 29L18 23L8 29Z" fill="#1257c7" stroke="#0b1a38" stroke-width="1.2" stroke-linejoin="round"/></svg></div>' });
+// ---- 案内中の地図: 進む向きを上にして少し傾け、自分を画面の下の方に置いて先を広く見せる ----
+let hup = store.get('hup', true), hu = 0;
+const meIcon = '<div class="me-nav"><svg viewBox="0 0 36 36" width="40" height="40"><circle cx="18" cy="18" r="16" fill="#fff"/><path d="M18 5L28 29L18 23L8 29Z" fill="#1257c7" stroke="#0b1a38" stroke-width="1.2" stroke-linejoin="round"/></svg></div>';
 function sizeMap() {
-  const box = $('mapbox'), on = !!nav && hup;
-  box.classList.toggle('hup', on);
-  box.style.setProperty('--d', on ? Math.ceil(Math.hypot(box.clientWidth, box.clientHeight)) + 'px' : '');
   $('compass').hidden = !nav; $('compass').textContent = hup ? '▲ 進む向きが上' : 'N 北が上';
-  $('mapattr').hidden = !on;
-  map.invalidateSize({ animate: false });
+  map.resize();
 }
-function follow(at, hd) {
-  const box = $('mapbox');
-  if (hd != null && isFinite(hd)) { hu = turnTo(hu, hd); if (hup) rot = turnTo(rot, -hd); }
-  if (!hup) rot = 0;
-  box.style.setProperty('--rot', rot + 'deg'); box.style.setProperty('--hd', -rot + 'deg'); box.style.setProperty('--h', hu + 'deg');
-  // 進む向きが上のときは、自分を画面の下の方に置いて先を広く見せる
-  const z = 17, k = hup ? box.clientHeight * .22 : 0, a = hu * Math.PI / 180;
-  map.setView(k ? map.unproject(map.project(at, z).add(L.point(Math.sin(a) * k, -Math.cos(a) * k)), z) : at, z, { animate: false });
+function follow(at, hd, ms) {
+  if (hd != null && isFinite(hd)) hu = hd;
+  if (meMark) meMark.rotate(hu);
+  map.follow(at, hup ? hu : 0, hup ? 50 : 0, hup ? .25 : 0, ms);
 }
 function stopTracking(n) { clearInterval(n.timer); if (n.watch != null) navigator.geolocation.clearWatch(n.watch); }
 function begin(demo) {
@@ -361,8 +351,8 @@ function begin(demo) {
   if (!demo && !navigator.geolocation) return msg('この端末では位置情報が使えません。', true);
   nav = { demo, route: cur, pos: null, said: new Set(), off: 0, lastReroute: 0 };
   $('drive').hidden = false; document.body.classList.add('driving'); map.closePopup(); keepScreenOn();
-  for (const h of ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom', 'keyboard']) map[h].disable();   // 案内中は地図が自分についてくる
-  rot = 0; hu = 0; document.body.classList.add('far'); sizeMap();
+  map.interactive(false);   // 案内中は地図が自分についてくる
+  hu = 0; document.body.classList.add('far'); sizeMap();
   banner('', '', '', demo ? '試し走り' : '現在地を待っています', ''); scene(null); $('left').textContent = ''; $('speed').textContent = '--'; $('speed').className = '';
   say(demo ? '試し走りを始めます。' : '案内を始めます。標識と信号を優先してください。');
   if (demo) { let d = 0; nav.timer = setInterval(() => { d += 12; fix(G.pointAt(nav.route, d), 30 / 3.6, 5); }, 500); return; }
@@ -378,18 +368,16 @@ function end() {
   nav = null; if (meMark) { meMark.remove(); meMark = null; }
   if (window.speechSynthesis) speechSynthesis.cancel();
   $('drive').hidden = true; document.body.classList.remove('driving', 'far');
-  for (const h of ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom', 'keyboard']) map[h].enable();
-  rot = 0; hu = 0; follow0(); sizeMap(); if (cur) drawRoute();
+  hu = 0; sizeMap(); map.interactive(true); if (cur) drawRoute();
 }
 function setFar(on) {
   if (document.body.classList.contains('far') === on) return;
   document.body.classList.toggle('far', on); sizeMap();
 }
-function follow0() { const box = $('mapbox'); for (const v of ['--rot', '--hd', '--h']) box.style.removeProperty(v); }
 function fix(p, speed, acc, heading) {
   const n = nav; if (!n || n.done) return;
   const r = n.route, hit = G.locate(r, p, n.pos), onRoute = hit.off < 50, show = onRoute ? hit.at : p;
-  if (!meMark) meMark = L.marker(show, { icon: meIcon(), zIndexOffset: 1000 }).addTo(map); else meMark.setLatLng(show);
+  if (!meMark) meMark = map.marker(show, meIcon, { flat: true, z: 5 }); else meMark.set(show);
   // 進む向き: ルートの上ならルートの向き（ぶれない）、外れていれば GPS の向き
   const hd = onRoute ? G.bearing(G.pointAt(r, Math.max(0, hit.pos - 5)), G.pointAt(r, hit.pos + 25)) : speed > 1 && heading != null && !isNaN(heading) ? heading : null;
   follow(show, hd);
@@ -478,10 +466,16 @@ checkUpdate();
 
 // ---- 起動（許可をもらうまで外部には何も送らない） ----
 function boot() {
-  map = L.map('map').setView([36.2, 137.5], 6);
-  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '地図 <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a>｜経路 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>（<a href="https://opendatacommons.org/licenses/odbl/">ODbL</a>）/ FOSSGIS｜<a href="https://www.openstreetmap.org/fixthemap">地図の誤りを報告</a>' }).addTo(map);
-  layer = L.layerGroup().addTo(map); pins = L.layerGroup().addTo(map); map.on('click', mapMenu); drawPins();
-  $('compass').onclick = () => { hup = !hup; store.set('hup', hup); sizeMap(); if (meMark) follow(meMark.getLatLng(), null); };
+  map = MapView.create($('map'), {
+    style: store.get('mapstyle', 'vector'), onClick: mapMenu, onRoute: r => { if (!nav) choose(r, true); },
+    onStyleFail: name => msg(`「${name}」の地図が読み込めなかったので、標準の地図にしました。`, true),
+    attribution: '経路 © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> / FOSSGIS｜<a href="https://www.openstreetmap.org/fixthemap" target="_blank">地図の誤りを報告</a>'
+  });
+  layer = map.group(); pins = map.group(); drawPins();
+  const ms = $('mapstyle');
+  for (const [k, v] of Object.entries(MapView.STYLES)) { const op = el('option', v.name); op.value = k; ms.append(op); }
+  ms.value = map.style; ms.onchange = () => { store.set('mapstyle', ms.value); map.setStyle(ms.value); };
+  $('compass').onclick = () => { hup = !hup; store.set('hup', hup); sizeMap(); if (meMark) follow(meMark.at(), null, 0); };
   window.addEventListener('resize', () => { if (nav) sizeMap(); });
   $('server').value = store.get('server', DEFAULT_SERVER); $('server').onchange = () => store.set('server', server());
   for (const k of ['gkey', 'ykey']) { $(k).value = store.get(k, ''); $(k).onchange = () => store.set(k, $(k).value.trim()); }

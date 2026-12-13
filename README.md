@@ -17,6 +17,7 @@
 | `index.html` | 画面の文字・色・配置 |
 | `app.js` | 検索・地図・案内の動き |
 | `logic.js` | 二段階右折の判定 |
+| `mapview.js` | 地図の表示（地図の見た目の切り替え、案内中に進む向きを上にして傾ける） |
 | `scene.js` | 案内中に出す、運転席から見た交差点と矢印の絵 |
 | `test.mjs` | 判定の確認（`node test.mjs`） |
 | `sw.js` / `manifest.webmanifest` / `icons/` | ホーム画面に追加したときのアプリの設定とアイコン |
@@ -28,4 +29,4 @@
 - 場所検索の予備: Nominatim（OpenStreetMap）
 - お店・施設さがし: OpenStreetMap の Overpass API、入力中の候補と言葉さがし: Photon（komoot）
 - 設定でキーを入れたときだけ: Yahoo! ローカルサーチ、Google Places API (New)（キーは端末の localStorage にだけ保存。リポジトリには入れない）
-- 地図の表示: Leaflet（`lib/leaflet/LICENSE`）
+- 地図の表示: MapLibre GL JS（`lib/maplibre/LICENSE.txt`、BSD-3-Clause）。地図は国土地理院の地理院地図Vector（読めないときは画像の地図）
