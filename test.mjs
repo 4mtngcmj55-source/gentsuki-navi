@@ -31,4 +31,7 @@ const S = createRequire(import.meta.url)('./scene.js');
 for (const o of [null, { angle: 90, kind: 'two', dist: 200 }, { angle: 90, kind: 'small', dist: 0 }, { angle: -90, kind: null, dist: 50 },
   { angle: 150, kind: 'check', dist: 10 }, { angle: -170, kind: null, dist: 0 }, { angle: 180, kind: 'uturn', dist: 30 }, { angle: 10, kind: null, dist: 500 }])
   assert(/^<svg[^]*<\/svg>$/.test(S.draw(o)) && !/NaN|Infinity/.test(S.draw(o)), JSON.stringify(o));
+const u = { sec: 100, turns: [{ kind: 'uturn' }] }, v = { sec: 110, turns: [] };
+assert.deepEqual(G.rank([u, v], false), [v, u], 'Uターンのある道は後ろ');
+assert.deepEqual(G.rank([u, c], false), [u, c], 'ただし遅すぎる道よりは前');
 console.log('全部OK');

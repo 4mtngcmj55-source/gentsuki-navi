@@ -90,7 +90,8 @@ function useGps() {
 // ---- ルート ----
 async function fetchRoutes(a, b, alternates) {
   const r = await call(server() + '/route', {
-    locations: [{ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] }], costing: 'motor_scooter',
+    // 目的地は30m以内の道ならどれに着いてもよい（中央分離帯の向こう側に着けようとしてUターンさせないため）
+    locations: [{ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1], radius: 30 }], costing: 'motor_scooter',
     costing_options: { motor_scooter: { top_speed: 30 } }, units: 'kilometers', language: 'ja-JP', alternates,
     exclude_locations: bans.map(x => ({ lat: x.at[0], lon: x.at[1] }))
   });
@@ -128,6 +129,7 @@ function choose(r, keepView) {
     tags.append(el('span', `二段階右折 ${G.count(x, 'two')}回`, 'chip two'), el('span', `標識を確認 ${G.count(x, 'check')}回`, 'chip check'));
     if (x.ferry) tags.append(el('span', 'フェリーあり', 'chip'));
     if (x.toll) tags.append(el('span', '有料の道あり', 'chip'));
+    if (G.count(x, 'uturn')) tags.append(el('span', `Uターン ${G.count(x, 'uturn')}回`, 'chip check'));
     b.append(tags); b.onclick = () => choose(x); $('routes').append(b);
   });
   drawRoute(keepView); drawTurns();

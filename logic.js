@@ -25,7 +25,7 @@
   // 道路交通法34条5項: 信号のある交差点 + 進む側の車線が3つ以上 → 二段階右折（標識があれば標識が優先）。
   // kind: two=二段階 / check=標識を確認 / small=ふつうの右折 / uturn / null=右折ではない
   function judge(type, edges, idx, prevIdx) {
-    if (UTURN.includes(type)) return { kind: 'uturn', why: '' };
+    if (UTURN.includes(type)) return { kind: 'uturn', why: 'Uターンできる場所か標識を確認。できなければ先で左折して戻る' };
     if (!RIGHT.includes(type)) return null;
     if (!edges || !edges.length) return { kind: 'check', why: '車線と信号の情報が取れませんでした' };
     let back = 0, lanes = 0, signal = false;
@@ -73,10 +73,10 @@
   const turnAngle = t => ((t.out - t.heading) % 360 + 540) % 360 - 180;
   const count = (r, k) => r.turns.filter(t => t.kind === k).length;
 
-  // 二段階右折が少ない順。ただし一番早い道の1.3倍より遅い道は後ろへ。
+  // Uターンのない道を先に。次に二段階右折が少ない順。ただし一番早い道の1.3倍より遅い道は後ろへ。
   function rank(routes, avoidTwo) {
     const best = Math.min(...routes.map(r => r.sec));
-    const cost = r => avoidTwo ? (r.sec > best * 1.3 ? 1000 : 0) + count(r, 'two') + count(r, 'check') * 0.5 : 0;
+    const cost = r => (r.sec > best * 1.3 ? 1000 : 0) + count(r, 'uturn') * 3 + (avoidTwo ? count(r, 'two') + count(r, 'check') * 0.5 : 0);
     return [...routes].sort((a, b) => cost(a) - cost(b) || a.sec - b.sec);
   }
 
