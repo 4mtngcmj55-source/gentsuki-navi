@@ -53,6 +53,34 @@
     return f ? { ...t, kind: f.kind, why: '自分で確認して直した場所', fixed: true } : { ...t, fixed: false };
   }
 
+  // 交差点のかたち: つながる道の向き（進む向きを0、来た道を180、右が+）と、交差点から出ていく車線数・入ってくる車線数。
+  // 自分が通る道の車線数は地図データのとおり。ほかの道は車線数がもらえないので、道の種類から見当をつける。
+  const GUESS = { motorway: 3, trunk: 2, primary: 2, secondary: 1, tertiary: 1 };
+  const diff = (a, b) => ((a - b) % 360 + 540) % 360 - 180;
+  function junction(edges, idx) {
+    const i = edges ? edges.findIndex(e => e.end_shape_index === idx) : -1;
+    if (i < 0) return null;
+    let a = i; while (a > 0 && edges[a].internal_intersection) a--;   // 交差点の中の短い道（中央分離帯の切れ目など）はまとめる
+    let b = i + 1; while (b < edges.length - 1 && edges[b].internal_intersection) b++;
+    const ein = edges[a], eout = edges[b];
+    if (!ein || ein.internal_intersection || ein.end_heading == null) return null;
+    const lanes = e => Math.max(1, e.lane_count || 1), both = e => e.traversability === 'both';
+    const legs = [{ angle: 180, in: lanes(ein), out: both(ein) ? lanes(ein) : 0, known: lanes(ein), me: true }];
+    if (eout && eout.begin_heading != null)
+      legs.push({ angle: diff(eout.begin_heading, ein.end_heading), out: lanes(eout), in: both(eout) ? lanes(eout) : 0, known: lanes(eout), exit: true });
+    const nodes = edges.slice(a, b).map(e => e.end_node).filter(Boolean);
+    for (const n of nodes) for (const x of n.intersecting_edges || []) {
+      if (!x.driveability || x.begin_heading == null || x.use === 'service_road' && x.road_class === 'service_other') continue;   // 車の通れない道は描かない
+      const angle = diff(x.begin_heading, ein.end_heading), g = x.from_edge_name_consistency && Math.abs(angle) < 30 ? lanes(ein) : GUESS[x.road_class] || 1;   // 同じ名前でまっすぐ続く道は同じ車線数
+      const out = x.driveability !== 'backward' ? g : 0, inn = x.driveability !== 'forward' ? g : 0;
+      const leg = legs.find(l => Math.abs(diff(l.angle, angle)) < 25);
+      if (!leg) legs.push({ angle, out, in: inn });
+      else if (leg.known) { if (out && !leg.out) leg.out = leg.known; if (inn && !leg.in) leg.in = leg.known; }   // 分離帯の反対側の車線
+      else { leg.out = Math.max(leg.out, out); leg.in = Math.max(leg.in, inn); }
+    }
+    return { legs, signal: nodes.some(n => n.traffic_signal) || edges.slice(a, b + 1).some(e => e.traffic_signal) };
+  }
+
   function buildRoute(trip, edges) {
     const leg = trip.legs[0], shape = decode(leg.shape), cum = cumulative(shape), ms = leg.maneuvers;
     const turns = ms.map((m, i) => {
@@ -63,7 +91,7 @@
       return {
         type: m.type, pos: cum[k], at: shape[k], heading, out: b > k ? bearing(shape[k], shape[b]) : (m.bearing_after ?? heading),
         name: names.find(n => /[^\x00-\x7F]/.test(n)) || (names[0] && /^\d+$/.test(names[0]) ? names[0] + '号' : ''),
-        kind: j && j.kind, why: j ? j.why : '', autoKind: j && j.kind, autoWhy: j ? j.why : ''
+        kind: j && j.kind, why: j ? j.why : '', autoKind: j && j.kind, autoWhy: j ? j.why : '', junction: i ? junction(edges, k) : null
       };
     });
     return { shape, cum, turns, km: trip.summary.length, sec: trip.summary.time, ferry: !!trip.summary.has_ferry, toll: !!trip.summary.has_toll };
@@ -123,6 +151,6 @@
     if (t.kind === 'uturn') return d + 'ユーターンの案内です。できる場所か標識を確認してください。';
     return d + label(t).replace('ふつうの', '') + 'です。';
   }
-  const api = { decode, dist, bearing, judge, applyFix, refix, buildRoute, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
+  const api = { decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

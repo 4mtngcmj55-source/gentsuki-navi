@@ -34,4 +34,20 @@ for (const o of [null, { angle: 90, kind: 'two', dist: 200 }, { angle: 90, kind:
 const u = { sec: 100, turns: [{ kind: 'uturn' }] }, v = { sec: 110, turns: [] };
 assert.deepEqual(G.rank([u, v], false), [v, u], 'Uターンのある道は後ろ');
 assert.deepEqual(G.rank([u, c], false), [u, c], 'ただし遅すぎる道よりは前');
+// 交差点のかたち
+const ed = (o) => ({ end_shape_index: 5, internal_intersection: false, end_node: {}, ...o });
+const jn = G.junction([ed({ lane_count: 3, traversability: 'both', end_heading: 0, end_node: { traffic_signal: true, intersecting_edges: [
+  { begin_heading: 270, road_class: 'tertiary', driveability: 'both' }, { begin_heading: 2, road_class: 'primary', driveability: 'both', from_edge_name_consistency: true },
+  { begin_heading: 120, road_class: 'residential' }] } }), { begin_heading: 90, lane_count: 1, traversability: 'forward', end_shape_index: 9 }], 5);
+const leg = a => jn.legs.find(l => Math.abs(l.angle - a) < 5);
+assert(jn.signal);
+assert.deepEqual([leg(180).in, leg(180).out], [3, 3], '来た道は片側3車線');
+assert.deepEqual([leg(90).out, leg(90).in], [1, 0], '曲がる先は一方通行');
+assert.equal(leg(2).in, 3, '同じ名前でまっすぐ続く道は同じ車線数');
+assert.equal(leg(-90).out, 1);
+assert(!leg(120), '車の通れない道は入れない');
+const div = G.junction([ed({ lane_count: 2, traversability: 'forward', end_heading: 0, end_node: { intersecting_edges: [{ begin_heading: 181, road_class: 'primary', driveability: 'forward' }] } }), { begin_heading: 270, lane_count: 1, traversability: 'both', end_shape_index: 9 }], 5);
+assert.equal(div.legs.find(l => l.me).out, 2, '中央分離帯の反対側も同じ車線数');
+assert.equal(G.junction(null, 5), null);
+assert(S.draw({ angle: 90, kind: 'two', dist: 50, junction: jn }).includes('url(#a-two)'));
 console.log('全部OK');

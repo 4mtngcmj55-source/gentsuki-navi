@@ -10,6 +10,7 @@ let from = null, to = null, routes = [], cur = null, map, layer, pins, meMark = 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const msg = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
+const tag = (cls, t) => L.divIcon({ className: '', html: `<div class="tag ${cls}">${t}</div>`, iconSize: [0, 0] });
 const icon = (cls, t, s = 26) => L.divIcon({ className: '', html: `<div class="pin ${cls}" style="width:${s}px;height:${s}px">${t}</div>`, iconSize: [s, s] });
 
 // ---- 外部サービス（利用ルールに合わせて1秒に1回まで） ----
@@ -138,7 +139,7 @@ function drawRoute(keepView) {
   layer.clearLayers();
   for (const x of routes) if (x !== cur) L.polyline(x.shape, { color: '#8794a8', weight: 5, opacity: .7 }).on('click', e => { L.DomEvent.stop(e); if (!nav) choose(x); }).addTo(layer);
   const line = L.polyline(cur.shape, { color: '#0b4ea2', weight: 7, opacity: .85, interactive: false }).addTo(layer);
-  for (const t of cur.turns) if (t.kind) L.marker(t.at, { icon: icon(t.kind, { two: '二', check: '?', uturn: 'U', small: '右' }[t.kind]), title: G.label(t) }).addTo(layer);
+  for (const t of cur.turns) if (t.kind) L.marker(t.at, { icon: tag(t.kind, { two: '二段階', check: '要確認', uturn: 'Uターン', small: '右折' }[t.kind]), title: G.label(t) }).addTo(layer);
   if (!keepView) map.fitBounds(line.getBounds(), { padding: [30, 30] });
 }
 function setFix(t, kind) {
@@ -258,7 +259,8 @@ function fix(p, speed, acc) {
   const soon = after && (after.kind === 'two' || after.kind === 'check') && after.pos - t.pos < 200 ? `そのあとすぐ${G.label(after)}` : '';
   banner(t.kind || '', G.ARROW[t.type] || '●', d >= 1000 ? (d / 1000).toFixed(1) + 'km' : Math.round(d / 10) * 10 + 'm', G.label(t),
     t.kind === 'two' ? '左端を直進 → 渡った先で右を向いて待つ → 信号が青で進む' : t.kind === 'check' ? t.why : [t.name, soon].filter(Boolean).join('｜'));
-  scene({ angle: G.turnAngle(t), kind: t.type >= 4 && t.type <= 6 ? null : t.kind, dist: d });
+  const goal = t.type >= 4 && t.type <= 6;
+  scene({ angle: G.turnAngle(t), kind: goal ? null : t.kind, dist: d, junction: goal ? null : t.junction });
   const step = d <= 60 ? 60 : d <= 300 ? 300 : 0;   // 同じ距離の案内は1回だけ
   if (step && !n.said.has(i + ':' + step)) { n.said.add(i + ':' + step); if (step === 60) n.said.add(i + ':300'); say(G.speech(t, d) + (soon && soon + 'です。')); }
 }
