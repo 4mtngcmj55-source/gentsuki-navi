@@ -73,6 +73,23 @@ const google = (key, q, box) => getJson('https://places.googleapis.com/v1/places
   headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.location,places.primaryTypeDisplayName,places.currentOpeningHours.openNow,places.rating,places.userRatingCount' },
   body: JSON.stringify({ textQuery: q, languageCode: 'ja', regionCode: 'JP', pageSize: 20, locationRestriction: { rectangle: { low: { latitude: box.getSouth(), longitude: box.getWest() }, high: { latitude: box.getNorth(), longitude: box.getEast() } } } })
 }).then(G.fromGoogle);
+// AI（Gemini）。キーを入れたときだけ使う。新しいモデルの名前が使えなければ、決まった名前のモデルで
+const AI_MODELS = ['gemini-flash-latest', 'gemini-2.5-flash'];
+async function gemini(prompt) {
+  const key = store.get('aikey', ''); if (!key) return null;
+  let last;
+  for (const model of AI_MODELS) {
+    try {
+      const j = await getJson(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: .1, responseMimeType: 'application/json' } })
+      }, 15000);
+      const text = (((j.candidates || [])[0] || {}).content || {}).parts;
+      return G.aiJson(text && text.map(x => x.text || '').join(''));
+    } catch (e) { last = e; if (!/ 404$/.test(e.message)) break; }   // モデルがないときだけ次を試す
+  }
+  throw last;
+}
 const addrOf = t => t['addr:full'] || [t['addr:city'], t['addr:quarter'], t['addr:neighbourhood'], t['addr:block_number']].filter(Boolean).join('');
 function searchBox() {   // 地図に見えている範囲。広すぎると時間がかかるので、中心のまわり約40km四方にする
   const [la, lo] = map.center(), box = map.bounds();
@@ -80,10 +97,20 @@ function searchBox() {   // 地図に見えている範囲。広すぎると時�
   return { box, narrowed: false };
 }
 async function search(q) {
-  const key = norm(q), here = map.center(), pq = G.placeQuery(q), { box, narrowed } = searchBox();
+  const key = norm(q), here = map.center(), { box, narrowed } = searchBox();
+  let pq = G.placeQuery(q), ask = null, aiNote = '';
+  if (store.get('aikey', '')) {   // AI で言葉の意味を読み取って、探す言葉を足す
+    try {
+      ask = await gemini(G.aiAskPrompt(q));
+      if (ask && Array.isArray(ask.words) && ask.words.length) {
+        pq = G.mergeQuery(q.length > 8 ? { ...pq, name: '' } : pq, ask.words);   // 長い文はそのまま名前としては探さない
+        aiNote = [ask.words.slice(0, 3).join('・'), ...(Array.isArray(ask.conditions) ? ask.conditions.slice(0, 3) : [])].filter(Boolean).join('／');
+      }
+    } catch { aiNote = 'AIが使えなかったので、ふつうに探しました'; }
+  }
   const inView = h => box.contains(h.at), base = from || here, nameRe = pq.name ? new RegExp(pq.name, 'i') : null;
   const ql = G.overpassQL(pq, [box.getSouth(), box.getWest(), box.getNorth(), box.getEast()]);
-  const gkey = store.get('gkey', ''), ykey = store.get('ykey', ''), word = pq.text || q;
+  const gkey = store.get('gkey', ''), ykey = store.get('ykey', ''), word = ask && ask.words && ask.words[0] ? String(ask.words[0]) : pq.text || q;
   const none = () => null;
   const [pois, places, pho, yh, gg] = await Promise.all([
     ql ? overpass(ql).catch(none) : Promise.resolve([]),
@@ -102,7 +129,7 @@ async function search(q) {
     if (!name || !at) continue;
     const hit = !!nameRe && [t.name, t['name:ja'], t.brand].some(v => v && nameRe.test(v));
     const kind = G.poiKind(t), isCat = pq.cats.some(x => x[1] === kind);
-    list.push({ name, at, kind, addr: addrOf(t), rank: norm(name) === key ? 0 : pq.cats.length ? (isCat ? 1 : 2.7) : hit ? 1 : 2 });   // 種類で探したときに名前だけ当たった別の種類の店（「ジムキッズ」など）は後ろ
+    list.push({ name, at, kind, addr: addrOf(t), hours: t.opening_hours || '', rank: norm(name) === key ? 0 : pq.cats.length ? (isCat ? 1 : 2.7) : hit ? 1 : 2 });   // 種類で探したときに名前だけ当たった別の種類の店（「ジムキッズ」など）は後ろ
   }
   for (const h of places || []) list.push({ ...h, rank: pq.cats.length ? 3 : 1.5 });   // 種類で探したときは住所は後ろ
   for (const h of pho || []) list.push({ ...h, rank: norm(h.name) === key ? 0 : pq.cats.length ? 2.5 : 1.8 });
@@ -121,7 +148,12 @@ async function search(q) {
     if (!same) out.push(h);
     else { same.kind = same.kind || h.kind; same.addr = same.addr || h.addr; same.extra = same.extra || h.extra; }
   }
-  return { list: out.slice(0, 20), narrowed, kind: pq.cats.map(x => x[1]).join('・') };
+  let res = out.slice(0, 20);
+  if (ask && res.length > 1) {   // AI が希望に合う順に並べ直す
+    try { res = G.aiReorder(res, await gemini(G.aiRankPrompt(q, Array.isArray(ask.conditions) ? ask.conditions : [], res))); }
+    catch { aiNote = 'AIが混んでいるので、ふつうの順に並べました'; }
+  }
+  return { list: res, narrowed, kind: pq.cats.map(x => x[1]).join('・'), aiNote };
 }
 let found = null;   // 見つかった場所の地図の印
 function clearFound() { if (found) { found.clear(); found = null; } }
@@ -131,15 +163,16 @@ async function find(which) {
   const q = $(which).value.trim(); if (!q) return;
   hideSug(); msg('探しています…'); $('results').replaceChildren(); clearFound();
   try {
-    const { list, narrowed, kind } = await search(q);
+    const { list, narrowed, kind, aiNote } = await search(q);
     if ($(which).value.trim() !== q) return;
     if (!list.length) return msg((narrowed ? '地図の中心のまわりに' : '地図に見えている範囲に') + 'は見つかりませんでした。地図を動かすか、別の言葉で探してください。', true);
-    msg(`${kind ? kind + 'が' : ''}${list.length}件見つかりました。${which === 'to' ? '目的地' : '出発地'}を選んでください${narrowed ? '（地図が広いので中心のまわりを探しました）' : ''}`);
+    msg(`${kind ? kind + 'が' : ''}${list.length}件見つかりました。${which === 'to' ? '目的地' : '出発地'}を選んでください${narrowed ? '（地図が広いので中心のまわりを探しました）' : ''}${aiNote ? `\n✨ ${aiNote}` : ''}`);
     found = map.group();
     const pick = h => { clearFound(); choosePlace(which, h); };
     list.forEach((h, i) => {
       const b = el('button', `${i + 1}. ${h.name}`);
       if (h.extra) b.append(el('em', h.extra, /営業中/.test(h.extra) ? 'open' : ''));
+      if (h.ai) b.append(el('span', '✨ ' + h.ai, 'ai'));
       b.append(el('small', [h.kind, h.addr, `${from ? '出発地' : '地図の中心'}から約${(h.d / 1000).toFixed(1)}km`].filter(Boolean).join('・')));
       b.onclick = () => pick(h); $('results').append(b);
       found.add(h.at, icon('found', i + 1, 24), { title: h.name, onClick: () => pick(h) });
@@ -478,7 +511,7 @@ function boot() {
   $('compass').onclick = () => { hup = !hup; store.set('hup', hup); sizeMap(); if (meMark) follow(meMark.at(), null, 0); };
   window.addEventListener('resize', () => { if (nav) sizeMap(); });
   $('server').value = store.get('server', DEFAULT_SERVER); $('server').onchange = () => store.set('server', server());
-  for (const k of ['gkey', 'ykey']) { $(k).value = store.get(k, ''); $(k).onchange = () => store.set(k, $(k).value.trim()); }
+  for (const k of ['gkey', 'ykey', 'aikey']) { $(k).value = store.get(k, ''); $(k).onchange = () => store.set(k, $(k).value.trim()); }
   $('forget').onclick = () => { store.set('recent', []); msg('最近選んだ場所を消しました。'); };
   $('gps').onclick = useGps; $('find').onclick = () => find('to'); $('findfrom').onclick = () => find('from'); $('go').onclick = plan;
   $('start').onclick = () => begin(false); $('demo').onclick = () => begin(true); $('stop').onclick = end;

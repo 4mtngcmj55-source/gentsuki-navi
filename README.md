@@ -28,5 +28,5 @@
 - 経路: © OpenStreetMap contributors（ODbL）、FOSSGIS の Valhalla
 - 場所検索の予備: Nominatim（OpenStreetMap）
 - お店・施設さがし: OpenStreetMap の Overpass API、入力中の候補と言葉さがし: Photon（komoot）
-- 設定でキーを入れたときだけ: Yahoo! ローカルサーチ、Google Places API (New)（キーは端末の localStorage にだけ保存。リポジトリには入れない）
+- 設定でキーを入れたときだけ: Yahoo! ローカルサーチ、Google Places API (New)、Gemini API（文で探す・希望に合う順に並べ直す）（キーは端末の localStorage にだけ保存。リポジトリには入れない）
 - 地図の表示: MapLibre GL JS（`lib/maplibre/LICENSE.txt`、BSD-3-Clause）。地図は国土地理院の地理院地図Vector（読めないときは画像の地図）

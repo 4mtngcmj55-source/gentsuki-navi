@@ -390,6 +390,52 @@
     return [{ name: h.name, at: h.at, kind: h.kind || '', addr: h.addr || '' }, ...list.filter(x => !sameSpot(x, h))].slice(0, max);
   }
 
-  const api = { decide, facts, detailQL, applyDetails, dirLanes, applyWays, laneAt, placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
+  // ---- AI（Gemini）で探す: 言葉の意味を読み取る・見つかった場所を条件で並べ直す ----
+  // 送るのは検索した言葉と、見つかった場所の名前・種類・営業時間などだけ（自分の位置は送らない）
+  const CAT_NAMES = () => PLACES.map(c => c[1]);
+  function aiAskPrompt(q) {
+    return `あなたは原付バイク用ナビの「行き先さがし」を手伝います。利用者が入力した言葉から、地図で探すための短い言葉を最大3つと、店を選ぶ条件を取り出してください。
+探す言葉は、次の種類の名前があればそれを優先して使い、店の名前（チェーン名）が書かれていればそのまま入れてください: ${CAT_NAMES().join('、')}
+条件は「24時間」「安い」「駐輪場あり」など、入力にはっきり書かれているものだけにしてください。推測で足さないでください。
+入力: ${JSON.stringify(q)}
+JSONだけを返してください: {"words":["..."],"conditions":["..."]}`;
+  }
+  function aiRankPrompt(q, cond, list) {
+    const rows = list.map((h, i) => ({ i, name: h.name, kind: h.kind || undefined, hours: h.hours || undefined, open: h.extra || undefined, addr: h.addr || undefined, km: +(h.d / 1000).toFixed(1) }));
+    return `原付バイク用ナビの行き先さがしです。利用者の希望に合う順に、候補の番号を並べてください。
+希望: ${JSON.stringify(q)}${cond.length ? '（条件: ' + cond.join('、') + '）' : ''}
+候補（km は今の場所からの距離）: ${JSON.stringify(rows)}
+ルール: 候補にある情報だけで判断し、わからないことは「不明」と書く。希望とまったく関係ない候補は入れない。理由は20字以内の日本語。
+JSONだけを返してください: {"order":[{"i":0,"why":"..."}]}`;
+  }
+  // AI の答え（JSON の文字列）を読む。おかしな答えなら null
+  function aiJson(text) {
+    if (typeof text !== 'string') return null;
+    const m = text.match(/\{[\s\S]*\}/); if (!m) return null;
+    try { return JSON.parse(m[0]); } catch { return null; }
+  }
+  // 読み取った言葉を、ふだんの検索の言葉に足す
+  function mergeQuery(pq, words) {
+    const cats = [...pq.cats], names = pq.name ? [pq.name] : [];
+    for (const w of (words || []).filter(w => typeof w === 'string' && w.trim()).slice(0, 3)) {
+      const x = placeQuery(w);
+      for (const c of x.cats) if (!cats.includes(c)) cats.push(c);
+      if (x.name && !names.includes(x.name)) names.push(x.name);
+    }
+    return { ...pq, cats, name: names.join('|') };
+  }
+  // AI が選んだ順に並べ直す（選ばれなかったものは後ろに、元の順で）。番号のまちがいは無視
+  function aiReorder(list, ans) {
+    const order = ans && Array.isArray(ans.order) ? ans.order : [];
+    const seen = new Set(), top = [];
+    for (const o of order) {
+      const i = o && Number.isInteger(o.i) ? o.i : -1;
+      if (i < 0 || i >= list.length || seen.has(i)) continue;
+      seen.add(i); top.push({ ...list[i], ai: typeof o.why === 'string' ? o.why.slice(0, 40) : '' });
+    }
+    return top.length ? [...top, ...list.filter((h, i) => !seen.has(i))] : list;
+  }
+
+  const api = { aiAskPrompt, aiRankPrompt, aiJson, mergeQuery, aiReorder, decide, facts, detailQL, applyDetails, dirLanes, applyWays, laneAt, placeQuery, suggestCats, fromPhoton, fromYahoo, fromGoogle, sameSpot, remember, overpassQL, poiKind, decode, dist, bearing, judge, applyFix, refix, buildRoute, junction, turnLanes, LANE_BITS, limitAt, turnAngle, rank, count, locate, pointAt, label, speech, ARROW };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

@@ -159,4 +159,18 @@ assert.deepEqual(G.dirLanes({ highway: 'residential' }), { f: null, b: null }, '
   assert.match(info, /手前<\/span><b>3車線/); assert.match(info, /曲がる先<\/span><b>2車線/); assert.doesNotMatch(info, /推定/);
   assert.match(S.draw({ angle: 90, kind: 'two', dist: 100 }), /車線のデータなし/);
 }
+
+// AI（Gemini）で探す
+assert.deepEqual(G.aiJson('```json\n{"words":["ジム"],"conditions":["24時間"]}\n```'), { words: ['ジム'], conditions: ['24時間'] }, '囲みがあっても読める');
+assert.equal(G.aiJson('ごめんなさい'), null); assert.equal(G.aiJson('{壊れた'), null); assert.equal(G.aiJson(undefined), null);
+{
+  const pq = G.mergeQuery(G.placeQuery('ジム'), ['コンビニ', 'セブン', 3, '']);
+  assert.deepEqual(pq.cats.map(c => c[1]), ['ジム', 'コンビニ']); assert.match(pq.name, /セブン/);
+  const list = [{ name: 'A' }, { name: 'B' }, { name: 'C' }];
+  assert.deepEqual(G.aiReorder(list, { order: [{ i: 2, why: '24時間営業' }, { i: 9 }, { i: 2 }, { i: 'x' }] }).map(h => h.name + (h.ai || '')), ['C24時間営業', 'A', 'B'], 'まちがった番号は無視');
+  assert.equal(G.aiReorder(list, null), list, '答えがなければそのまま');
+  assert.match(G.aiAskPrompt('夜遅くまでやってるジム'), /ジム、コンビニ/);
+  const rp = G.aiRankPrompt('24時間のジム', ['24時間'], [{ name: 'エニタイム', d: 1234, hours: '24/7', at: [35, 139] }]);
+  assert.match(rp, /"hours":"24\/7"/); assert.match(rp, /"km":1.2/); assert.doesNotMatch(rp, /35|139/, '位置は送らない');
+}
 console.log('全部OK');
